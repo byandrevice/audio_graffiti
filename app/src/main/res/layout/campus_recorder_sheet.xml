@@ -36,7 +36,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFeatureSettings="tnum"
-                android:text="0:24"
+                android:text="0:00"
                 android:textColor="#121212"
                 android:textSize="32sp"
                 android:textStyle="bold" />
@@ -75,6 +75,7 @@
 
     <!-- Bottom Actions Row: Cancel Link & Max Duration Note -->
     <RelativeLayout
+        android:id="@+id/recording_actions_row"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="20dp">
@@ -103,7 +104,7 @@
 
     </RelativeLayout>
 
-    <!-- Hidden Playback Container for Saved Recording Review -->
+    <!-- Playback Review & Send / Post Drop Container -->
     <LinearLayout
         android:id="@+id/playback_review_container"
         android:layout_width="match_parent"
@@ -117,18 +118,42 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center"
+            android:text="Voice drop saved and ready to post!"
             android:textColor="#757575"
             android:textSize="13sp" />
 
+        <!-- Playback Review Button -->
         <com.google.android.material.button.MaterialButton
             android:id="@+id/recorder_play"
+            style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:minHeight="48dp"
+            android:layout_height="48dp"
+            android:layout_marginTop="12dp"
             android:text="Play recording"
             android:textColor="#121212"
-            app:cornerRadius="12dp" />
+            android:textSize="14sp"
+            android:textStyle="bold"
+            app:cornerRadius="12dp"
+            app:icon="@android:drawable/ic_media_play"
+            app:iconTint="#121212"
+            app:strokeColor="#E0E0E0"
+            app:strokeWidth="1dp" />
+
+        <!-- POST / SEND VOICE DROP BUTTON -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_send_recording"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="10dp"
+            android:backgroundTint="#FDC804"
+            android:text="POST VOICE DROP"
+            android:textColor="#121212"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            app:cornerRadius="12dp"
+            app:icon="@android:drawable/ic_menu_send"
+            app:iconGravity="textStart"
+            app:iconTint="#121212" />
 
     </LinearLayout>
 

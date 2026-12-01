@@ -8,7 +8,8 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.view.View;
 import android.widget.TextView;
-import androidx.core.content.ContextCompat;
+import android.widget.Toast;
+
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.scanner.audio_graffiti.R;
@@ -16,8 +17,12 @@ import java.io.File;
 import java.io.IOException;
 import java.util.Locale;
 
-/** Live recording sheet with levels, waveform, stop button, and playback review. */
+/** Live recording sheet with levels, waveform, stop button, playback review, 60s max length cap, and POST VOICE DROP button. */
 public final class VoiceRecorderSheet extends BottomSheetDialog {
+
+    public interface OnVoiceDropPostedListener {
+        void onVoiceDropPosted(File audioFile, long durationSeconds);
+    }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final TextView title;
@@ -25,7 +30,9 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
     private final TextView message;
     private final View stopButton;
     private final View cancelButton;
+    private final View reviewContainer;
     private final MaterialButton playButton;
+    private final MaterialButton sendButton;
     private final RecordingWaveformView waveform;
 
     private MediaRecorder recorder;
@@ -33,21 +40,29 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
     private File output;
     private long started;
     private boolean recording;
+    private OnVoiceDropPostedListener postListener;
 
     public VoiceRecorderSheet(Context context) {
-        this(context, null);
+        this(context, null, null);
     }
 
     public VoiceRecorderSheet(Context context, String replyToUsername) {
+        this(context, replyToUsername, null);
+    }
+
+    public VoiceRecorderSheet(Context context, String replyToUsername, OnVoiceDropPostedListener postListener) {
         super(context);
         setContentView(R.layout.campus_recorder_sheet);
+        this.postListener = postListener;
 
         title = findViewById(R.id.recorder_title);
         clock = findViewById(R.id.recorder_clock);
         message = findViewById(R.id.recorder_message);
         stopButton = findViewById(R.id.recorder_stop);
         cancelButton = findViewById(R.id.btn_cancel_recording);
+        reviewContainer = findViewById(R.id.playback_review_container);
         playButton = findViewById(R.id.recorder_play);
+        sendButton = findViewById(R.id.btn_send_recording);
         waveform = findViewById(R.id.recorder_waveform);
 
         if (replyToUsername != null && !replyToUsername.isEmpty()) {
@@ -72,11 +87,28 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
             playButton.setOnClickListener(view -> togglePlayback());
         }
 
+        // "POST VOICE DROP" Button Click Listener -> Triggers map pin placement
+        if (sendButton != null) {
+            sendButton.setOnClickListener(view -> {
+                long durationSeconds = (SystemClock.elapsedRealtime() - started) / 1000;
+                long cappedDuration = Math.min(60, Math.max(1, durationSeconds));
+                if (VoiceRecorderSheet.this.postListener != null && output != null) {
+                    VoiceRecorderSheet.this.postListener.onVoiceDropPosted(output, cappedDuration);
+                }
+                Toast.makeText(getContext(), "🎧 Voice drop posted on UCF Campus!", Toast.LENGTH_SHORT).show();
+                dismiss();
+            });
+        }
+
         setCanceledOnTouchOutside(false);
         setOnDismissListener(dialog -> {
             stopCapture();
             releasePlayer();
         });
+    }
+
+    public void setOnVoiceDropPostedListener(OnVoiceDropPostedListener listener) {
+        this.postListener = listener;
     }
 
     @SuppressWarnings("deprecation")
@@ -109,8 +141,16 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
             if (!recording || recorder == null) return;
             long seconds = (SystemClock.elapsedRealtime() - started) / 1000;
             if (clock != null) {
-                clock.setText(String.format(Locale.getDefault(), "%02d:%02d", seconds / 60, seconds % 60));
+                clock.setText(String.format(Locale.getDefault(), "%02d:%02d / 01:00", seconds / 60, seconds % 60));
             }
+
+            // 60-Second Maximum Recording Cap
+            if (seconds >= 60) {
+                Toast.makeText(getContext(), "⏱️ Reached 60s maximum recording length cap!", Toast.LENGTH_LONG).show();
+                stopCapture();
+                return;
+            }
+
             if (waveform != null) {
                 try {
                     waveform.addAmplitude((float) Math.sqrt(recorder.getMaxAmplitude() / 32767f));
@@ -136,12 +176,13 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
             releaseRecorder();
         }
 
-        if (title != null) title.setText(R.string.campus_recorded);
+        if (title != null) title.setText("RECORDED");
         if (message != null) {
-            message.setVisibility(View.VISIBLE);
-            message.setText(R.string.campus_recording_saved);
+            message.setText("Voice drop saved and ready to post!");
         }
-        if (playButton != null) playButton.setVisibility(View.VISIBLE);
+        if (reviewContainer != null) {
+            reviewContainer.setVisibility(View.VISIBLE);
+        }
     }
 
     private void recordingFailed(int messageId) {
@@ -154,10 +195,11 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
         }
         if (title != null) title.setText(R.string.campus_recording_error);
         if (message != null) {
-            message.setVisibility(View.VISIBLE);
             message.setText(messageId);
         }
-        if (playButton != null) playButton.setVisibility(View.GONE);
+        if (reviewContainer != null) {
+            reviewContainer.setVisibility(View.GONE);
+        }
     }
 
     private void releaseRecorder() {
@@ -172,13 +214,13 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
             player.release();
             player = null;
         }
-        if (playButton != null) playButton.setText(R.string.campus_play);
+        if (playButton != null) playButton.setText("Play recording");
     }
 
     public void pausePlayback() {
         if (player != null && player.isPlaying()) {
             player.pause();
-            if (playButton != null) playButton.setText(R.string.campus_play);
+            if (playButton != null) playButton.setText("Play recording");
         }
     }
 
@@ -188,7 +230,7 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
                 pausePlayback();
                 return;
             }
-            if (player == null) {
+            if (player == null && output != null) {
                 player = new MediaPlayer();
                 player.setDataSource(output.getAbsolutePath());
                 player.prepare();
@@ -198,13 +240,14 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
                     return true;
                 });
             }
-            player.start();
-            if (playButton != null) playButton.setText(R.string.campus_pause);
+            if (player != null) {
+                player.start();
+                if (playButton != null) playButton.setText("Pause");
+            }
         } catch (IOException | RuntimeException error) {
             releasePlayer();
             if (message != null) {
                 message.setText(R.string.campus_recording_error);
-                message.setVisibility(View.VISIBLE);
             }
         }
     }

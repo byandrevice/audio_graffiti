@@ -47,6 +47,11 @@
             android:name=".CampusMapActivity"
             android:exported="false" />
 
+        <!-- User Profile Screen -->
+        <activity
+            android:name=".UserProfileActivity"
+            android:exported="false" />
+
         <!-- Report User Screen -->
         <activity
             android:name=".ReportUserActivity"

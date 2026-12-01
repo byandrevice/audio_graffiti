@@ -8,11 +8,12 @@
     android:background="#FAFAFC"
     tools:context=".CampusMapActivity">
 
-    <!-- MapLibre Live Vector Map View (Free 60fps UCF Campus Vector Map) -->
+    <!-- MapLibre Live Vector Map View (Pinch-to-zoom, Rotate, Tilt, Pan) -->
     <org.maplibre.android.maps.MapView
         android:id="@+id/maplibre_view"
         android:layout_width="0dp"
         android:layout_height="0dp"
+        android:visibility="visible"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
@@ -101,9 +102,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:contentDescription="Profile Settings"
-                android:padding="8dp"
-                android:src="@android:drawable/ic_menu_myplaces"
-                app:tint="#121212" />
+                android:scaleType="centerCrop"
+                android:src="@android:drawable/ic_menu_myplaces" />
         </com.google.android.material.card.MaterialCardView>
 
     </LinearLayout>
@@ -127,6 +127,30 @@
             android:layout_height="wrap_content"
             android:orientation="horizontal">
 
+            <!-- Chip 0: 🔥 Trending / Popular Drops -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/chip_trending"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="8dp"
+                app:cardBackgroundColor="#FFFFFF"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="2dp"
+                app:strokeColor="#FDC804"
+                app:strokeWidth="1.5dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:text="🔥 Trending Drops"
+                    android:textColor="#121212"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </com.google.android.material.card.MaterialCardView>
+
             <!-- Chip 1: Student Union -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/chip_student_union"
@@ -136,8 +160,7 @@
                 app:cardBackgroundColor="#FFFFFF"
                 app:cardCornerRadius="16dp"
                 app:cardElevation="2dp"
-                app:strokeColor="#FDC804"
-                app:strokeWidth="1dp">
+                app:strokeWidth="0dp">
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -147,8 +170,7 @@
                     android:paddingEnd="12dp"
                     android:text="🏛️ Student Union"
                     android:textColor="#121212"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
+                    android:textSize="12sp" />
             </com.google.android.material.card.MaterialCardView>
 
             <!-- Chip 2: Library -->
@@ -200,6 +222,7 @@
                 android:id="@+id/chip_pegasus_circle"
                 android:layout_width="wrap_content"
                 android:layout_height="32dp"
+                android:layout_marginEnd="8dp"
                 app:cardBackgroundColor="#FFFFFF"
                 app:cardCornerRadius="16dp"
                 app:cardElevation="2dp"
@@ -212,6 +235,50 @@
                     android:paddingStart="12dp"
                     android:paddingEnd="12dp"
                     android:text="🐎 Pegasus Circle"
+                    android:textColor="#121212"
+                    android:textSize="12sp" />
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Chip 5: Engineering I & II -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/chip_engineering"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="8dp"
+                app:cardBackgroundColor="#FFFFFF"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="2dp"
+                app:strokeColor="#00000000"
+                app:strokeWidth="0dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:text="🚀 Engineering"
+                    android:textColor="#121212"
+                    android:textSize="12sp" />
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Chip 6: Arena -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/chip_arena"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                app:cardBackgroundColor="#FFFFFF"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="2dp"
+                app:strokeWidth="0dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:text="🎭 UCF Arena"
                     android:textColor="#121212"
                     android:textSize="12sp" />
             </com.google.android.material.card.MaterialCardView>

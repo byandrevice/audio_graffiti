@@ -19,7 +19,7 @@
             android:id="@+id/back_button_card"
             android:layout_width="42dp"
             android:layout_height="42dp"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="28dp"
             app:cardBackgroundColor="#F0F0F3"
             app:cardCornerRadius="21dp"
             app:cardElevation="0dp"
@@ -41,7 +41,7 @@
             android:id="@+id/screen_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
+            android:layout_marginTop="20dp"
             android:text="Personalization"
             android:textColor="#121212"
             android:textSize="28sp"
@@ -108,7 +108,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="UCF Gold Theme"
+                            android:text="Spring Yellow Gold"
                             android:textColor="#757575"
                             android:textSize="13sp" />
                     </LinearLayout>
@@ -119,7 +119,7 @@
                         android:layout_height="32dp"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
-                        app:cardBackgroundColor="#FDC804"
+                        app:cardBackgroundColor="#F9C475"
                         app:cardCornerRadius="16dp"
                         app:cardElevation="0dp"
                         app:strokeWidth="0dp">
@@ -152,25 +152,44 @@
                     android:layout_height="wrap_content"
                     android:padding="16dp">
 
-                    <TextView
-                        android:id="@+id/text_label_dark_mode"
-                        android:layout_width="wrap_content"
+                    <LinearLayout
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
+                        android:layout_alignParentStart="true"
                         android:layout_centerVertical="true"
-                        android:text="Dark mode"
-                        android:textColor="#121212"
-                        android:textSize="16sp"
-                        android:textStyle="bold" />
+                        android:layout_toStartOf="@+id/dark_mode_buttons_container"
+                        android:layout_marginEnd="12dp"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/text_label_dark_mode"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Dark mode"
+                            android:textColor="#121212"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/text_selected_dark_mode"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Auto (Follows phone system theme)"
+                            android:textColor="#757575"
+                            android:textSize="12sp" />
+                    </LinearLayout>
 
                     <!-- 3-State Dark Mode Selector Buttons -->
                     <LinearLayout
+                        android:id="@+id/dark_mode_buttons_container"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
                         android:orientation="horizontal">
 
-                        <!-- System Mode Button -->
+                        <!-- Auto / System Mode Button (Gear Icon ⚙️) -->
                         <com.google.android.material.card.MaterialCardView
                             android:id="@+id/btn_mode_system"
                             android:layout_width="36dp"
@@ -181,23 +200,22 @@
                             app:cardElevation="0dp"
                             app:strokeWidth="0dp">
 
-                            <TextView
+                            <ImageView
                                 android:layout_width="match_parent"
                                 android:layout_height="match_parent"
-                                android:gravity="center"
-                                android:text="A"
-                                android:textColor="#121212"
-                                android:textSize="14sp"
-                                android:textStyle="bold" />
+                                android:contentDescription="Auto (System Theme)"
+                                android:padding="8dp"
+                                android:src="@android:drawable/ic_menu_manage"
+                                app:tint="#121212" />
                         </com.google.android.material.card.MaterialCardView>
 
-                        <!-- Light Mode Button (Selected) -->
+                        <!-- Always Light Mode Button (Sun Icon ☀️) -->
                         <com.google.android.material.card.MaterialCardView
                             android:id="@+id/btn_mode_light"
                             android:layout_width="36dp"
                             android:layout_height="36dp"
                             android:layout_marginEnd="6dp"
-                            app:cardBackgroundColor="#FDC804"
+                            app:cardBackgroundColor="#F9C475"
                             app:cardCornerRadius="18dp"
                             app:cardElevation="0dp"
                             app:strokeWidth="0dp">
@@ -205,13 +223,13 @@
                             <ImageView
                                 android:layout_width="match_parent"
                                 android:layout_height="match_parent"
-                                android:contentDescription="Light Mode"
+                                android:contentDescription="Always Light Theme"
                                 android:padding="8dp"
                                 android:src="@android:drawable/ic_menu_day"
                                 app:tint="#121212" />
                         </com.google.android.material.card.MaterialCardView>
 
-                        <!-- Dark Mode Button -->
+                        <!-- Always Dark Mode Button (Moon Icon 🌙) -->
                         <com.google.android.material.card.MaterialCardView
                             android:id="@+id/btn_mode_dark"
                             android:layout_width="36dp"
@@ -224,7 +242,7 @@
                             <ImageView
                                 android:layout_width="match_parent"
                                 android:layout_height="match_parent"
-                                android:contentDescription="Dark Mode"
+                                android:contentDescription="Always Dark Theme"
                                 android:padding="8dp"
                                 android:src="@android:drawable/ic_menu_today"
                                 app:tint="#121212" />
@@ -271,7 +289,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="None"
+                            android:text="None (Solid)"
                             android:textColor="#757575"
                             android:textSize="13sp" />
                     </LinearLayout>

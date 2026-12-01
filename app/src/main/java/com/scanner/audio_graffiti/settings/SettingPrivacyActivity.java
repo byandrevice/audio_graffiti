@@ -2,17 +2,26 @@ package com.scanner.audio_graffiti.settings;
 
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.View;
+import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.Toast;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.scanner.audio_graffiti.R;
+import com.scanner.audio_graffiti.repository.BlockRepository;
 import com.scanner.audio_graffiti.ui.ThemeUtils;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 
 /**
  * Handles Privacy & Safety Sub-Settings Screen (setting_privacy_page.xml).
- * Configures anonymous voice drops, UCF student filter, and blocked accounts.
+ * Configures live anonymous voice drops, UCF student filters, and real-time blocked account management.
  */
 public class SettingPrivacyActivity extends AppCompatActivity {
 
@@ -63,10 +72,60 @@ public class SettingPrivacyActivity extends AppCompatActivity {
     }
 
     private void showBlockedUsersDialog() {
+        Set<String> blockedSet = BlockRepository.getBlockedUsers(this);
+        List<String> blockedList = new ArrayList<>(blockedSet);
+
+        if (blockedList.isEmpty()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Blocked Accounts")
+                    .setMessage("No accounts currently blocked.\n\nTo block or mute a user, tap '+ Block Account' below or report their voice drop.")
+                    .setPositiveButton("OK", (dialog, which) -> dialog.dismiss())
+                    .setNeutralButton("+ Block Account", (dialog, which) -> showAddBlockUserDialog())
+                    .show();
+        } else {
+            String[] items = new String[blockedList.size()];
+            for (int i = 0; i < blockedList.size(); i++) {
+                items[i] = blockedList.get(i) + " (Tap to Unblock)";
+            }
+
+            new AlertDialog.Builder(this)
+                    .setTitle("Blocked Accounts (" + blockedList.size() + ")")
+                    .setItems(items, (dialog, which) -> {
+                        String userToUnblock = blockedList.get(which);
+                        BlockRepository.unblockUser(SettingPrivacyActivity.this, userToUnblock);
+                        Toast.makeText(SettingPrivacyActivity.this, "Unblocked " + userToUnblock, Toast.LENGTH_SHORT).show();
+                        showBlockedUsersDialog();
+                    })
+                    .setPositiveButton("+ Block Account", (dialog, which) -> showAddBlockUserDialog())
+                    .setNegativeButton("Close", null)
+                    .show();
+        }
+    }
+
+    private void showAddBlockUserDialog() {
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        int paddingPx = (int) (20 * getResources().getDisplayMetrics().density);
+        container.setPadding(paddingPx, paddingPx, paddingPx, paddingPx);
+
+        final EditText usernameInput = new EditText(this);
+        usernameInput.setHint("Enter username (e.g. @campusknight)");
+        container.addView(usernameInput);
+
         new AlertDialog.Builder(this)
-                .setTitle("Blocked Accounts")
-                .setMessage("No accounts currently blocked.\nTo block or mute a user, tap 'Report User' on their campus voice drop.")
-                .setPositiveButton("OK", (dialog, which) -> dialog.dismiss())
+                .setTitle("Block Account")
+                .setMessage("Blocked accounts will be muted and hidden from your UCF campus map.")
+                .setView(container)
+                .setPositiveButton("Block", (dialog, which) -> {
+                    String handle = usernameInput.getText().toString().trim();
+                    if (!TextUtils.isEmpty(handle)) {
+                        BlockRepository.blockUser(SettingPrivacyActivity.this, handle);
+                        Toast.makeText(SettingPrivacyActivity.this, "Blocked " + handle, Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(SettingPrivacyActivity.this, "Username cannot be empty", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
                 .show();
     }
 

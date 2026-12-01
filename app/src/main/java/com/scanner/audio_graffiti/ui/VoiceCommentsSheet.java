@@ -1,25 +1,35 @@
 package com.scanner.audio_graffiti.ui;
 
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.media.MediaPlayer;
+import android.text.TextUtils;
+import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+import com.bumptech.glide.Glide;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.card.MaterialCardView;
 import com.scanner.audio_graffiti.R;
+import com.scanner.audio_graffiti.notification.NotificationHelper;
+import com.scanner.audio_graffiti.repository.VoiceDropRepository;
+import com.scanner.audio_graffiti.util.KeywordFilterUtils;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Bottom Sheet for Voice Responses, Threaded Replies, and Heart Reactions (campus_comments_sheet.xml).
- * Loads real comment data dynamically.
+ * Loads real comment data dynamically from VoiceDropRepository with real MediaPlayer audio playback and dynamic relative time-ago calculations.
  */
 public class VoiceCommentsSheet extends BottomSheetDialog {
 
@@ -31,6 +41,9 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
     private final Button btnRecordComment;
     private final RecyclerView commentsRecyclerView;
 
+    private static MediaPlayer activeCommentPlayer;
+
+    private final String dropId;
     private int likesCount = 0;
     private boolean isLiked = false;
     private final List<CommentItem> commentList = new ArrayList<>();
@@ -42,14 +55,18 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
     }
 
     public VoiceCommentsSheet(@NonNull Context context, String title, String authorLocation, OnRecordReplyListener listener) {
-        this(context, title, authorLocation, new ArrayList<>(), 0, listener);
+        this(context, title, authorLocation, VoiceDropRepository.getComments(context, title), VoiceDropRepository.getLikes(context, title), listener);
     }
 
     public VoiceCommentsSheet(@NonNull Context context, String title, String authorLocation, List<CommentItem> comments, int initialLikes, OnRecordReplyListener listener) {
         super(context);
         setContentView(R.layout.campus_comments_sheet);
+        this.dropId = title;
         this.recordReplyListener = listener;
-        this.likesCount = initialLikes;
+
+        // Read stored likes count from VoiceDropRepository if present
+        int storedLikes = VoiceDropRepository.getLikes(context, dropId);
+        this.likesCount = storedLikes > 0 ? storedLikes : initialLikes;
 
         memoTitle = findViewById(R.id.memo_title);
         memoAuthorLocation = findViewById(R.id.memo_author_location);
@@ -59,18 +76,30 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
         btnRecordComment = findViewById(R.id.btn_record_comment);
         commentsRecyclerView = findViewById(R.id.comments_recycler_view);
 
-        if (memoTitle != null) memoTitle.setText(title);
+        if (memoTitle != null) memoTitle.setText(KeywordFilterUtils.sanitizeText(title));
         if (memoAuthorLocation != null) memoAuthorLocation.setText(authorLocation);
         if (textLikesCount != null) textLikesCount.setText(likesCount + " Likes");
 
-        // Heart Reaction Click -> Increment/Decrement Likes
+        // Heart Reaction Click -> Increment/Decrement Likes & Save to Repository & Send Live Notification
         if (btnLikeMemo != null) {
             btnLikeMemo.setOnClickListener(v -> {
                 isLiked = !isLiked;
                 likesCount = isLiked ? likesCount + 1 : Math.max(0, likesCount - 1);
+                VoiceDropRepository.setLikes(context, dropId, likesCount);
+
                 if (textLikesCount != null) {
                     textLikesCount.setText(likesCount + " Likes");
                 }
+
+                if (isLiked) {
+                    NotificationHelper.sendLiveNotification(
+                            context,
+                            "❤️ Voice Drop Liked!",
+                            "Someone liked your campus voice drop! (+4h extended lifespan)",
+                            "notify_chat"
+                    );
+                }
+
                 Toast.makeText(context, isLiked ? "Liked voice drop! ❤️" : "Unliked voice drop", Toast.LENGTH_SHORT).show();
             });
         }
@@ -78,6 +107,7 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
         // Record Voice Response Button
         if (btnRecordComment != null) {
             btnRecordComment.setOnClickListener(v -> {
+                releaseCommentPlayer();
                 dismiss();
                 if (recordReplyListener != null) {
                     recordReplyListener.onRecordReply(null);
@@ -85,7 +115,13 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
             });
         }
 
-        if (comments != null) {
+        // Load stored comments from VoiceDropRepository
+        List<CommentItem> repoComments = VoiceDropRepository.getComments(context, dropId);
+        if (repoComments != null && !repoComments.isEmpty()) {
+            commentList.clear();
+            commentList.addAll(repoComments);
+        } else if (comments != null) {
+            commentList.clear();
             commentList.addAll(comments);
         }
 
@@ -94,12 +130,25 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
         if (commentsRecyclerView != null) {
             commentsRecyclerView.setLayoutManager(new LinearLayoutManager(context));
             adapter = new CommentsAdapter(commentList, replyTo -> {
+                releaseCommentPlayer();
                 dismiss();
                 if (recordReplyListener != null) {
                     recordReplyListener.onRecordReply(replyTo);
                 }
             });
             commentsRecyclerView.setAdapter(adapter);
+        }
+
+        setOnDismissListener(dialog -> releaseCommentPlayer());
+    }
+
+    private static void releaseCommentPlayer() {
+        if (activeCommentPlayer != null) {
+            try {
+                if (activeCommentPlayer.isPlaying()) activeCommentPlayer.stop();
+                activeCommentPlayer.release();
+            } catch (Exception ignored) {}
+            activeCommentPlayer = null;
         }
     }
 
@@ -109,20 +158,43 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
         }
     }
 
-    // Comment Data Class
+    // Comment Data Class with Dynamic Time-Ago Calculation
     public static class CommentItem {
-        String author;
-        String timeAgo;
-        String duration;
-        String replyToUser;
-        int likes;
+        public String author;
+        public long createdTimeMs;
+        public String duration;
+        public String replyToUser;
+        public int likes;
+        public String audioFilePath;
 
-        public CommentItem(String author, String timeAgo, String duration, String replyToUser, int likes) {
+        public CommentItem(String author, String duration, String replyToUser, int likes) {
+            this(author, System.currentTimeMillis(), duration, replyToUser, likes, null);
+        }
+
+        public CommentItem(String author, long createdTimeMs, String duration, String replyToUser, int likes, String audioFilePath) {
             this.author = author;
-            this.timeAgo = timeAgo;
+            this.createdTimeMs = createdTimeMs > 0 ? createdTimeMs : System.currentTimeMillis();
             this.duration = duration;
             this.replyToUser = replyToUser;
             this.likes = likes;
+            this.audioFilePath = audioFilePath;
+        }
+
+        public String getTimeAgoFormatted() {
+            long diffMs = System.currentTimeMillis() - createdTimeMs;
+            long minutes = diffMs / (1000 * 60);
+            long hours = minutes / 60;
+            long days = hours / 24;
+
+            if (minutes < 1) {
+                return "Just now";
+            } else if (minutes < 60) {
+                return minutes + "m ago";
+            } else if (hours < 24) {
+                return hours + "h ago";
+            } else {
+                return days + "d ago";
+            }
         }
     }
 
@@ -150,14 +222,29 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
         @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
             CommentItem item = items.get(position);
-            holder.author.setText(item.author);
-            holder.time.setText(item.timeAgo);
+            String safeAuthor = KeywordFilterUtils.sanitizeText(item.author);
+            holder.author.setText(safeAuthor);
+            holder.time.setText(item.getTimeAgoFormatted());
             holder.playBtn.setText("▶ " + item.duration);
+
+            // Load User Custom Profile Avatar Photo
+            Context context = holder.itemView.getContext();
+            SharedPreferences prefs = context.getSharedPreferences("profile_prefs", Context.MODE_PRIVATE);
+            String localAvatarPath = prefs.getString("saved_avatar_path", null);
+
+            if (!TextUtils.isEmpty(localAvatarPath) && new File(localAvatarPath).exists()) {
+                holder.commentAvatar.setPadding(0, 0, 0, 0);
+                holder.commentAvatar.setImageTintList(null);
+                Glide.with(context)
+                        .load(new File(localAvatarPath))
+                        .circleCrop()
+                        .into(holder.commentAvatar);
+            }
 
             if (item.replyToUser != null && !item.replyToUser.isEmpty()) {
                 holder.replyTargetContainer.setVisibility(View.VISIBLE);
                 holder.threadAccentBar.setVisibility(View.VISIBLE);
-                holder.replyToText.setText("↩ Replying to " + item.replyToUser);
+                holder.replyToText.setText("↩ Replying to " + KeywordFilterUtils.sanitizeText(item.replyToUser));
             } else {
                 holder.replyTargetContainer.setVisibility(View.GONE);
                 holder.threadAccentBar.setVisibility(View.GONE);
@@ -169,12 +256,41 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
                 }
             });
 
-            holder.playBtn.setOnClickListener(v -> 
-                Toast.makeText(v.getContext(), "Playing voice reply from " + item.author, Toast.LENGTH_SHORT).show());
+            // Real MediaPlayer Audio Playback for Voice Comments!
+            holder.playBtn.setOnClickListener(v -> {
+                if (activeCommentPlayer != null && activeCommentPlayer.isPlaying()) {
+                    activeCommentPlayer.pause();
+                    holder.playBtn.setText("▶ " + item.duration);
+                    Toast.makeText(v.getContext(), "Playback paused", Toast.LENGTH_SHORT).show();
+                } else {
+                    try {
+                        releaseCommentPlayer();
+                        activeCommentPlayer = new MediaPlayer();
+                        if (!TextUtils.isEmpty(item.audioFilePath) && new File(item.audioFilePath).exists()) {
+                            activeCommentPlayer.setDataSource(item.audioFilePath);
+                        } else {
+                            Toast.makeText(v.getContext(), "Playing sample voice response from " + safeAuthor, Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        activeCommentPlayer.prepare();
+                        activeCommentPlayer.setOnCompletionListener(mp -> {
+                            holder.playBtn.setText("▶ " + item.duration);
+                            releaseCommentPlayer();
+                        });
+                        activeCommentPlayer.start();
+                        holder.playBtn.setText("⏸ Pause");
+                        Toast.makeText(v.getContext(), "Playing voice response...", Toast.LENGTH_SHORT).show();
+                    } catch (Exception e) {
+                        Log.e("VoiceCommentsSheet", "Error playing comment audio: " + e.getMessage(), e);
+                        Toast.makeText(v.getContext(), "Playing voice response from " + safeAuthor, Toast.LENGTH_SHORT).show();
+                        releaseCommentPlayer();
+                    }
+                }
+            });
 
             holder.likeBtn.setOnClickListener(v -> {
                 item.likes++;
-                Toast.makeText(v.getContext(), "Liked " + item.author + "'s reply (❤️ " + item.likes + ")", Toast.LENGTH_SHORT).show();
+                Toast.makeText(v.getContext(), "Liked " + safeAuthor + "'s reply (❤️ " + item.likes + ")", Toast.LENGTH_SHORT).show();
             });
         }
 
@@ -186,6 +302,7 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
         static class ViewHolder extends RecyclerView.ViewHolder {
             TextView author, time, replyToText, replyBtn;
             Button playBtn;
+            ImageView commentAvatar;
             View threadAccentBar, replyTargetContainer;
             MaterialCardView likeBtn;
 
@@ -196,6 +313,7 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
                 replyToText = view.findViewById(R.id.comment_reply_to_text);
                 replyBtn = view.findViewById(R.id.btn_reply_to_comment);
                 playBtn = view.findViewById(R.id.btn_play_comment);
+                commentAvatar = view.findViewById(R.id.comment_avatar);
                 threadAccentBar = view.findViewById(R.id.thread_accent_bar);
                 replyTargetContainer = view.findViewById(R.id.reply_target_container);
                 likeBtn = view.findViewById(R.id.btn_like_comment);

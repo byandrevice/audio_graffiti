@@ -13,10 +13,11 @@ import androidx.appcompat.app.AppCompatDelegate;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.scanner.audio_graffiti.R;
+import com.scanner.audio_graffiti.ui.ThemeUtils;
 
 /**
  * Handles Personalization Sub-Settings Screen (setting_personalization.xml).
- * Customizes app theme, dark mode, accent colors, background style, font size, and display preferences.
+ * Customizes app theme, dark mode, Spring Palette accent colors, background style, font size, and display preferences.
  */
 public class SettingPersonalizationActivity extends AppCompatActivity {
 
@@ -33,6 +34,7 @@ public class SettingPersonalizationActivity extends AppCompatActivity {
 
     private MaterialCardView badgeColorSwatch;
     private TextView textSelectedColor;
+    private TextView textSelectedDarkMode;
     private TextView textSelectedBg;
     private TextView textSelectedFont;
 
@@ -58,15 +60,16 @@ public class SettingPersonalizationActivity extends AppCompatActivity {
         btnModeSystem = findViewById(R.id.btn_mode_system);
         btnModeLight = findViewById(R.id.btn_mode_light);
         btnModeDark = findViewById(R.id.btn_mode_dark);
+        textSelectedDarkMode = findViewById(R.id.text_selected_dark_mode);
 
         if (btnModeSystem != null) {
-            btnModeSystem.setOnClickListener(v -> setAppDarkMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM, "System Default"));
+            btnModeSystem.setOnClickListener(v -> setAppDarkMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM, "Auto (System Default)"));
         }
         if (btnModeLight != null) {
-            btnModeLight.setOnClickListener(v -> setAppDarkMode(AppCompatDelegate.MODE_NIGHT_NO, "Light Mode"));
+            btnModeLight.setOnClickListener(v -> setAppDarkMode(AppCompatDelegate.MODE_NIGHT_NO, "Always Light Theme"));
         }
         if (btnModeDark != null) {
-            btnModeDark.setOnClickListener(v -> setAppDarkMode(AppCompatDelegate.MODE_NIGHT_YES, "Dark Mode"));
+            btnModeDark.setOnClickListener(v -> setAppDarkMode(AppCompatDelegate.MODE_NIGHT_YES, "Always Dark Theme"));
         }
 
         // Accent Color Theme Picker Card
@@ -100,6 +103,24 @@ public class SettingPersonalizationActivity extends AppCompatActivity {
         switchEink = findViewById(R.id.switch_eink);
         switchGlass = findViewById(R.id.switch_glass);
 
+        View cardAdaptive = findViewById(R.id.card_adaptive);
+        View cardAmoled = findViewById(R.id.card_amoled);
+        View cardEink = findViewById(R.id.card_eink);
+        View cardGlass = findViewById(R.id.card_glass);
+
+        if (cardAdaptive != null && switchAdaptive != null) {
+            cardAdaptive.setOnClickListener(v -> switchAdaptive.toggle());
+        }
+        if (cardAmoled != null && switchAmoled != null) {
+            cardAmoled.setOnClickListener(v -> switchAmoled.toggle());
+        }
+        if (cardEink != null && switchEink != null) {
+            cardEink.setOnClickListener(v -> switchEink.toggle());
+        }
+        if (cardGlass != null && switchGlass != null) {
+            cardGlass.setOnClickListener(v -> switchGlass.toggle());
+        }
+
         if (switchAdaptive != null) {
             switchAdaptive.setChecked(prefs.getBoolean("adaptive_colors", true));
             switchAdaptive.setOnCheckedChangeListener((buttonView, isChecked) -> {
@@ -112,6 +133,10 @@ public class SettingPersonalizationActivity extends AppCompatActivity {
         if (switchAmoled != null) {
             switchAmoled.setChecked(prefs.getBoolean("amoled_mode", false));
             switchAmoled.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                if (isChecked && switchEink != null && switchEink.isChecked()) {
+                    switchEink.setChecked(false);
+                    prefs.edit().putBoolean("eink_mode", false).apply();
+                }
                 prefs.edit().putBoolean("amoled_mode", isChecked).apply();
                 Toast.makeText(this, isChecked ? "AMOLED pure black enabled" : "AMOLED mode disabled", Toast.LENGTH_SHORT).show();
                 applyPersonalizationUI();
@@ -121,6 +146,10 @@ public class SettingPersonalizationActivity extends AppCompatActivity {
         if (switchEink != null) {
             switchEink.setChecked(prefs.getBoolean("eink_mode", false));
             switchEink.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                if (isChecked && switchAmoled != null && switchAmoled.isChecked()) {
+                    switchAmoled.setChecked(false);
+                    prefs.edit().putBoolean("amoled_mode", false).apply();
+                }
                 prefs.edit().putBoolean("eink_mode", isChecked).apply();
                 Toast.makeText(this, isChecked ? "E-Ink high contrast enabled" : "E-Ink mode disabled", Toast.LENGTH_SHORT).show();
                 applyPersonalizationUI();
@@ -140,15 +169,22 @@ public class SettingPersonalizationActivity extends AppCompatActivity {
         applyPersonalizationUI();
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        ThemeUtils.applyTheme(this);
+        applyPersonalizationUI();
+    }
+
     private void applyPersonalizationUI() {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
 
         int darkMode = prefs.getInt(KEY_DARK_MODE, AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM);
         boolean isAmoled = prefs.getBoolean("amoled_mode", false);
         boolean isEink = prefs.getBoolean("eink_mode", false);
-        String savedColor = prefs.getString(KEY_COLOR_THEME, "UCF Gold Theme");
-        String savedHex = prefs.getString(KEY_COLOR_HEX, "#FDC804");
-        String savedBg = prefs.getString(KEY_BG_OPTION, "None");
+        String savedColor = prefs.getString(KEY_COLOR_THEME, "Spring Yellow Gold");
+        String savedHex = prefs.getString(KEY_COLOR_HEX, "#F9C475");
+        String savedBg = prefs.getString(KEY_BG_OPTION, "None (Solid)");
         String savedFont = prefs.getString(KEY_FONT_SIZE, "Default (100%)");
 
         // Update Subtitle Texts
@@ -216,7 +252,7 @@ public class SettingPersonalizationActivity extends AppCompatActivity {
 
         // Apply Subtext Colors
         int[] subtextIds = {
-            R.id.text_selected_color, R.id.text_selected_bg, R.id.text_selected_font,
+            R.id.text_selected_color, R.id.text_selected_dark_mode, R.id.text_selected_bg, R.id.text_selected_font,
             R.id.text_sub_adaptive, R.id.text_sub_amoled, R.id.text_sub_eink, R.id.text_sub_glass
         };
         for (int id : subtextIds) {
@@ -234,7 +270,7 @@ public class SettingPersonalizationActivity extends AppCompatActivity {
             if (card != null) card.setCardBackgroundColor(cardBgColor);
         }
 
-        // Update Dark Mode Button Highlights
+        // Update Dark Mode Button Highlights & Subtitle
         updateDarkModeUI(darkMode);
 
         // Calculate Font Scale
@@ -259,7 +295,7 @@ public class SettingPersonalizationActivity extends AppCompatActivity {
 
     private void updateDarkModeUI(int mode) {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        String savedHex = prefs.getString(KEY_COLOR_HEX, "#FDC804");
+        String savedHex = prefs.getString(KEY_COLOR_HEX, "#F9C475");
         int activeColor = Color.parseColor(savedHex);
         int inactiveColor = Color.parseColor("#E0E0E5");
 
@@ -272,14 +308,36 @@ public class SettingPersonalizationActivity extends AppCompatActivity {
         if (btnModeDark != null) {
             btnModeDark.setCardBackgroundColor(mode == AppCompatDelegate.MODE_NIGHT_YES ? activeColor : inactiveColor);
         }
+
+        if (textSelectedDarkMode != null) {
+            if (mode == AppCompatDelegate.MODE_NIGHT_NO) {
+                textSelectedDarkMode.setText("Always Light Theme");
+            } else if (mode == AppCompatDelegate.MODE_NIGHT_YES) {
+                textSelectedDarkMode.setText("Always Dark Theme");
+            } else {
+                textSelectedDarkMode.setText("Auto (Follows phone system theme)");
+            }
+        }
     }
 
     private void showColorThemePicker() {
-        final String[] colors = {"UCF Gold Theme", "Ocean Blue Theme", "Emerald Green Theme", "Sunset Crimson Theme", "Royal Purple Theme"};
-        final String[] hexes = {"#FDC804", "#3498DB", "#2ECC71", "#E74C3C", "#9B59B6"};
+        final String[] colors = {
+            "Spring Yellow Gold (#F9C475)",
+            "Spring Coral Pink (#F28A8A)",
+            "Periwinkle Blue (#9099D1)",
+            "Meadow Green (#B9DD90)",
+            "Creamy Vanilla (#F0F0C0)"
+        };
+        final String[] hexes = {
+            "#F9C475",
+            "#F28A8A",
+            "#9099D1",
+            "#B9DD90",
+            "#F0F0C0"
+        };
 
         new AlertDialog.Builder(this)
-                .setTitle("Select Accent Color Theme")
+                .setTitle("Select Spring Color Palette")
                 .setItems(colors, (dialog, which) -> {
                     String selectedName = colors[which];
                     String selectedHex = hexes[which];

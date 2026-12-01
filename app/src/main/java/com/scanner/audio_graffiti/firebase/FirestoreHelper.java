@@ -3,7 +3,10 @@ package com.scanner.audio_graffiti.firebase;
 import android.util.Log;
 import com.google.android.gms.tasks.OnSuccessListener;
 import com.google.firebase.firestore.DocumentSnapshot;
+import com.google.firebase.firestore.EventListener;
 import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.ListenerRegistration;
+import com.google.firebase.firestore.QuerySnapshot;
 import com.scanner.audio_graffiti.database.entity.User;
 import com.scanner.audio_graffiti.database.entity.VoiceMemo;
 
@@ -108,5 +111,33 @@ public class FirestoreHelper {
         firestore.collection("voice_memos")
                 .add(memoData)
                 .addOnFailureListener(e -> Log.e(TAG, "saveVoiceMemoToFirestore error: " + e.getMessage()));
+    }
+
+    // Fetch all saved voice memos from Firestore 'voice_memos' collection
+    public void getAllVoiceMemosFromFirestore(OnSuccessListener<QuerySnapshot> listener) {
+        firestore.collection("voice_memos").get()
+                .addOnSuccessListener(listener)
+                .addOnFailureListener(e -> Log.e(TAG, "getAllVoiceMemosFromFirestore error: " + e.getMessage()));
+    }
+
+    // Real-Time Firebase Listener for voice_memos collection
+    public ListenerRegistration listenToVoiceMemosRealtime(EventListener<QuerySnapshot> listener) {
+        return firestore.collection("voice_memos")
+                .addSnapshotListener(listener);
+    }
+
+    // Save User/Pin Report to Firestore 'reports' collection
+    public void saveReportToFirestore(String reporterUid, String reportedUser, String reason, String details) {
+        Map<String, Object> reportData = new HashMap<>();
+        reportData.put("reporter_uid", reporterUid != null ? reporterUid : "anonymous");
+        reportData.put("reported_user", reportedUser != null ? reportedUser : "@campusknight");
+        reportData.put("reason", reason != null ? reason : "General report");
+        reportData.put("details", details != null ? details : "");
+        reportData.put("status", "PENDING_REVIEW");
+        reportData.put("create_at", String.valueOf(System.currentTimeMillis()));
+
+        firestore.collection("reports")
+                .add(reportData)
+                .addOnFailureListener(e -> Log.e(TAG, "saveReportToFirestore error: " + e.getMessage()));
     }
 }

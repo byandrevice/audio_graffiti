@@ -3,11 +3,13 @@ package com.scanner.audio_graffiti;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.location.Location;
@@ -42,6 +44,8 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.request.target.CustomTarget;
+import com.bumptech.glide.request.transition.Transition;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
@@ -626,8 +630,10 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         ImageView settingsAvatarIcon = findViewById(R.id.settings_avatar_icon);
         if (settingsAvatarIcon == null) return;
 
+        FirebaseUser currentUser = mAuth != null ? mAuth.getCurrentUser() : null;
+        String uid = (currentUser != null && currentUser.getUid() != null) ? currentUser.getUid() : "user";
         SharedPreferences prefs = getSharedPreferences("profile_prefs", MODE_PRIVATE);
-        String localAvatarPath = prefs.getString("saved_avatar_path", null);
+        String localAvatarPath = prefs.getString("saved_avatar_path_" + uid, null);
 
         if (!TextUtils.isEmpty(localAvatarPath)) {
             File avatarFile = new File(localAvatarPath);
@@ -799,7 +805,94 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
             options.setIcon(customIcon);
         }
 
-        mapLibreMap.addMarker(options);
+        Marker marker = mapLibreMap.addMarker(options);
+        loadAvatarForMarker(marker, extractEmailFromTitle(title));
+    }
+
+    private String extractEmailFromTitle(String title) {
+        if (title == null) return null;
+        int start = title.lastIndexOf('(');
+        int end = title.lastIndexOf(')');
+        if (start != -1 && end != -1 && end > start) {
+            return title.substring(start + 1, end).trim();
+        }
+        return null;
+    }
+
+    private Bitmap createCircularAvatarBitmap(Bitmap avatarBitmap) {
+        int sizePx = (int) (52 * getResources().getDisplayMetrics().density);
+        Bitmap output = Bitmap.createBitmap(sizePx, sizePx + 16, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(output);
+
+        Paint circlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        circlePaint.setColor(Color.parseColor("#FDC804")); // UCF Gold ring
+
+        Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        borderPaint.setColor(Color.WHITE);
+        borderPaint.setStyle(Paint.Style.STROKE);
+        borderPaint.setStrokeWidth(4);
+
+        int cx = sizePx / 2;
+        int cy = sizePx / 2 - 4;
+        int radius = sizePx / 2 - 4;
+
+        // Pointer triangle at bottom
+        Path pointerPath = new Path();
+        pointerPath.moveTo(cx - 10, cy + radius - 2);
+        pointerPath.lineTo(cx + 10, cy + radius - 2);
+        pointerPath.lineTo(cx, sizePx + 12);
+        pointerPath.close();
+
+        canvas.drawPath(pointerPath, circlePaint);
+        canvas.drawCircle(cx, cy, radius, circlePaint);
+
+        // Draw circular cropped avatar inside
+        if (avatarBitmap != null) {
+            BitmapShader shader = new BitmapShader(
+                    Bitmap.createScaledBitmap(avatarBitmap, radius * 2, radius * 2, true),
+                    Shader.TileMode.CLAMP,
+                    Shader.TileMode.CLAMP
+            );
+            Paint avatarPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            avatarPaint.setShader(shader);
+            canvas.drawCircle(cx, cy, radius - 2, avatarPaint);
+        }
+
+        canvas.drawCircle(cx, cy, radius, borderPaint);
+        return output;
+    }
+
+    private void loadAvatarForMarker(Marker marker, String authorEmail) {
+        if (marker == null) return;
+
+        File avatarFile = null;
+        FirebaseUser currentUser = mAuth != null ? mAuth.getCurrentUser() : null;
+        
+        if (currentUser != null && (authorEmail == null || authorEmail.equals(currentUser.getEmail()))) {
+            String uid = currentUser.getUid();
+            avatarFile = new File(getFilesDir(), "user_avatar_" + uid + ".png");
+        }
+
+        if (avatarFile != null && avatarFile.exists()) {
+            Glide.with(this)
+                    .asBitmap()
+                    .load(avatarFile)
+                    .circleCrop()
+                    .into(new CustomTarget<Bitmap>() {
+                        @Override
+                        public void onResourceReady(@NonNull Bitmap resource, Transition<? super Bitmap> transition) {
+                            try {
+                                Bitmap pinBmp = createCircularAvatarBitmap(resource);
+                                Icon avatarIcon = IconFactory.getInstance(CampusMapActivity.this).fromBitmap(pinBmp);
+                                marker.setIcon(avatarIcon);
+                            } catch (Exception e) {
+                                Log.e(TAG, "Error setting avatar pin icon", e);
+                            }
+                        }
+                        @Override
+                        public void onLoadCleared(@NonNull Drawable placeholder) {}
+                    });
+        }
     }
 
     private void setupLandmarkChips() {
@@ -950,9 +1043,16 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
             SharedPreferences privacyPrefs = getSharedPreferences("privacy_prefs", MODE_PRIVATE);
             boolean isAnon = privacyPrefs.getBoolean("anonymous_memos", false);
 
-            String authorName = (currentUser != null && !TextUtils.isEmpty(currentUser.getDisplayName()))
-                    ? currentUser.getDisplayName()
-                    : "Gia Bao";
+            String authorName = "Knight Student";
+            if (currentUser != null) {
+                if (!TextUtils.isEmpty(currentUser.getDisplayName())) {
+                    authorName = currentUser.getDisplayName();
+                } else if (!TextUtils.isEmpty(currentUser.getEmail())) {
+                    String email = currentUser.getEmail();
+                    String prefix = email.split("@")[0];
+                    authorName = prefix.substring(0, 1).toUpperCase() + prefix.substring(1);
+                }
+            }
 
             if (isAnon) {
                 authorName = "Anonymous Knight";
@@ -960,7 +1060,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
 
             String authorEmail = (currentUser != null && !TextUtils.isEmpty(currentUser.getEmail()))
                     ? currentUser.getEmail()
-                    : "gia@ucf.edu";
+                    : "student@ucf.edu";
 
             String durationStr = String.format(Locale.US, "%d:%02d", durationSeconds / 60, durationSeconds % 60);
 

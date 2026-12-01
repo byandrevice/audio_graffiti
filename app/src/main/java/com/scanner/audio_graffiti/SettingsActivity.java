@@ -2,6 +2,7 @@ package com.scanner.audio_graffiti;
 
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
@@ -42,7 +43,12 @@ public class SettingsActivity extends AppCompatActivity {
 
     private static final String TAG = "SettingsActivity";
     private static final String PROFILE_PREFS = "profile_prefs";
-    private static final String KEY_LOCAL_AVATAR = "saved_avatar_path";
+
+    private String getAvatarKey() {
+        FirebaseUser currentUser = mAuth != null ? mAuth.getCurrentUser() : null;
+        String uid = (currentUser != null && currentUser.getUid() != null) ? currentUser.getUid() : "user";
+        return "saved_avatar_path_" + uid;
+    }
 
     private TextView usernameTextView;
     private TextView emailTextView;
@@ -169,7 +175,7 @@ public class SettingsActivity extends AppCompatActivity {
                 inputStream.close();
 
                 getSharedPreferences(PROFILE_PREFS, MODE_PRIVATE)
-                        .edit().putString(KEY_LOCAL_AVATAR, avatarFile.getAbsolutePath()).apply();
+                        .edit().putString(getAvatarKey(), avatarFile.getAbsolutePath()).apply();
 
                 if (avatarImageView != null) {
                     Glide.with(this)
@@ -194,7 +200,7 @@ public class SettingsActivity extends AppCompatActivity {
         boolean isEink = prefs.getBoolean("eink_mode", false);
         String hexColor = prefs.getString("color_hex", "#FFE082");
 
-        boolean isDarkSystem = (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        boolean isDarkSystem = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         boolean isDark = darkMode == AppCompatDelegate.MODE_NIGHT_YES || (darkMode == AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM && isDarkSystem);
 
         int bgColor;
@@ -280,7 +286,7 @@ public class SettingsActivity extends AppCompatActivity {
     private void loadUserData() {
         FirebaseUser currentUser = mAuth != null ? mAuth.getCurrentUser() : null;
         SharedPreferences prefs = getSharedPreferences(PROFILE_PREFS, MODE_PRIVATE);
-        String localAvatarPath = prefs.getString(KEY_LOCAL_AVATAR, null);
+        String localAvatarPath = prefs.getString(getAvatarKey(), null);
 
         if (!TextUtils.isEmpty(localAvatarPath) && avatarImageView != null) {
             File avatarFile = new File(localAvatarPath);

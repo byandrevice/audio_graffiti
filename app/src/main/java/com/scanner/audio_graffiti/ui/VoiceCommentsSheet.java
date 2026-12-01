@@ -18,6 +18,8 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.bumptech.glide.Glide;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.card.MaterialCardView;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
 import com.scanner.audio_graffiti.R;
 import com.scanner.audio_graffiti.notification.NotificationHelper;
 import com.scanner.audio_graffiti.repository.VoiceDropRepository;
@@ -230,7 +232,9 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
             // Load User Custom Profile Avatar Photo
             Context context = holder.itemView.getContext();
             SharedPreferences prefs = context.getSharedPreferences("profile_prefs", Context.MODE_PRIVATE);
-            String localAvatarPath = prefs.getString("saved_avatar_path", null);
+            FirebaseUser currentUser = FirebaseAuth.getInstance().getCurrentUser();
+            String uid = (currentUser != null && currentUser.getUid() != null) ? currentUser.getUid() : "user";
+            String localAvatarPath = prefs.getString("saved_avatar_path_" + uid, null);
 
             if (!TextUtils.isEmpty(localAvatarPath) && new File(localAvatarPath).exists()) {
                 holder.commentAvatar.setPadding(0, 0, 0, 0);

@@ -40,7 +40,12 @@ public class SettingAccountActivity extends AppCompatActivity {
 
     private static final String TAG = "SettingAccountActivity";
     private static final String PROFILE_PREFS = "profile_prefs";
-    private static final String KEY_LOCAL_AVATAR = "saved_avatar_path";
+
+    private String getAvatarKey() {
+        FirebaseUser currentUser = mAuth != null ? mAuth.getCurrentUser() : null;
+        String uid = (currentUser != null && currentUser.getUid() != null) ? currentUser.getUid() : "user";
+        return "saved_avatar_path_" + uid;
+    }
 
     private EditText userNameEdit;
     private EditText emailEdit;
@@ -128,7 +133,7 @@ public class SettingAccountActivity extends AppCompatActivity {
     private void loadAccountData() {
         FirebaseUser currentUser = mAuth.getCurrentUser();
         SharedPreferences prefs = getSharedPreferences(PROFILE_PREFS, MODE_PRIVATE);
-        String localAvatarPath = prefs.getString(KEY_LOCAL_AVATAR, null);
+        String localAvatarPath = prefs.getString(getAvatarKey(), null);
 
         // Load saved internal avatar file if available
         if (!TextUtils.isEmpty(localAvatarPath) && avatarImageView != null) {
@@ -190,7 +195,7 @@ public class SettingAccountActivity extends AppCompatActivity {
 
                 // Save internal file path to SharedPreferences
                 getSharedPreferences(PROFILE_PREFS, MODE_PRIVATE)
-                        .edit().putString(KEY_LOCAL_AVATAR, avatarFile.getAbsolutePath()).apply();
+                        .edit().putString(getAvatarKey(), avatarFile.getAbsolutePath()).apply();
 
                 // Load internal file directly into ImageView using Glide
                 if (avatarImageView != null) {

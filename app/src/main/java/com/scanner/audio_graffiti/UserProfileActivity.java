@@ -11,6 +11,8 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.bumptech.glide.Glide;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
 import com.scanner.audio_graffiti.repository.BlockRepository;
 import com.scanner.audio_graffiti.ui.ThemeUtils;
 
@@ -99,8 +101,10 @@ public class UserProfileActivity extends AppCompatActivity {
 
     private void loadUserAvatar() {
         if (userAvatar == null) return;
+        FirebaseUser currentUser = FirebaseAuth.getInstance().getCurrentUser();
+        String uid = (currentUser != null && currentUser.getUid() != null) ? currentUser.getUid() : "user";
         SharedPreferences prefs = getSharedPreferences("profile_prefs", MODE_PRIVATE);
-        String localAvatarPath = prefs.getString("saved_avatar_path", null);
+        String localAvatarPath = prefs.getString("saved_avatar_path_" + uid, null);
 
         if (!TextUtils.isEmpty(localAvatarPath)) {
             File avatarFile = new File(localAvatarPath);

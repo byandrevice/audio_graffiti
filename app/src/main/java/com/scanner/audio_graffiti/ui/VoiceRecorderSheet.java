@@ -5,6 +5,7 @@ import android.media.MediaPlayer;
 import android.media.MediaRecorder;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.View;
 import android.widget.TextView;
@@ -21,7 +22,7 @@ import java.util.Locale;
 public final class VoiceRecorderSheet extends BottomSheetDialog {
 
     public interface OnVoiceDropPostedListener {
-        void onVoiceDropPosted(File audioFile, long durationSeconds);
+        boolean onVoiceDropPosted(File audioFile, long durationSeconds);
     }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -40,6 +41,10 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
     private File output;
     private long started;
     private boolean recording;
+    private long durationSeconds;
+    private boolean posted;
+    private boolean keepDraft;
+    private boolean interruptedByLifecycle;
     private OnVoiceDropPostedListener postListener;
 
     public VoiceRecorderSheet(Context context) {
@@ -90,10 +95,10 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
         // "POST VOICE DROP" Button Click Listener -> Triggers map pin placement
         if (sendButton != null) {
             sendButton.setOnClickListener(view -> {
-                long durationSeconds = (SystemClock.elapsedRealtime() - started) / 1000;
-                long cappedDuration = Math.min(60, Math.max(1, durationSeconds));
-                if (VoiceRecorderSheet.this.postListener != null && output != null) {
-                    VoiceRecorderSheet.this.postListener.onVoiceDropPosted(output, cappedDuration);
+                if (recording || output == null || !output.isFile()) return;
+                if (VoiceRecorderSheet.this.postListener != null) {
+                    if (!VoiceRecorderSheet.this.postListener.onVoiceDropPosted(output, durationSeconds)) return;
+                    posted = true;
                 }
                 Toast.makeText(getContext(), "🎧 Voice drop posted on UCF Campus!", Toast.LENGTH_SHORT).show();
                 dismiss();
@@ -101,9 +106,11 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
         }
 
         setCanceledOnTouchOutside(false);
+        setOnShowListener(dialog -> getBehavior().setState(com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED));
         setOnDismissListener(dialog -> {
             stopCapture();
             releasePlayer();
+            if (!posted && !keepDraft && output != null) output.delete();
         });
     }
 
@@ -165,6 +172,7 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
 
     public void stopCapture() {
         if (!recording) return;
+        durationSeconds = Math.min(60, Math.max(1, (SystemClock.elapsedRealtime() - started) / 1000));
         recording = false;
         handler.removeCallbacks(tick);
         try {
@@ -176,13 +184,56 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
             releaseRecorder();
         }
 
+        showReview("Voice drop saved and ready to post!");
+    }
+
+    private void showReview(String reviewMessage) {
         if (title != null) title.setText("RECORDED");
+        if (clock != null) clock.setText(String.format(Locale.getDefault(), "%02d:%02d / 01:00", durationSeconds / 60, durationSeconds % 60));
+        if (stopButton != null) stopButton.setVisibility(View.GONE);
         if (message != null) {
-            message.setText("Voice drop saved and ready to post!");
+            message.setText(reviewMessage);
         }
         if (reviewContainer != null) {
             reviewContainer.setVisibility(View.VISIBLE);
         }
+    }
+
+    /** Finish capture before recreation; only the private draft and review state survive. */
+    public Bundle saveDraftState() {
+        boolean interrupted = recording || interruptedByLifecycle;
+        stopCapture();
+        pausePlayback();
+        if (output == null || !output.isFile() || output.length() == 0) return null;
+        Bundle state = new Bundle();
+        state.putString("file", output.getAbsolutePath());
+        state.putLong("duration", durationSeconds);
+        state.putBoolean("interrupted", interrupted);
+        return state;
+    }
+
+    public boolean restoreDraftState(Bundle state) {
+        String path = state.getString("file");
+        if (path == null) return false;
+        File draft = new File(path);
+        if (!draft.isFile() || draft.length() == 0) return false;
+        output = draft;
+        durationSeconds = state.getLong("duration", 1);
+        showReview(state.getBoolean("interrupted")
+                ? "Recording stopped when the screen changed. Your draft is ready to review."
+                : "Your recording is ready to review.");
+        return true;
+    }
+
+    public void dismissForRecreation() {
+        keepDraft = true;
+        dismiss();
+    }
+
+    public void stopForLifecycle() {
+        if (recording) interruptedByLifecycle = true;
+        stopCapture();
+        pausePlayback();
     }
 
     private void recordingFailed(int messageId) {
@@ -194,6 +245,7 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
             output = null;
         }
         if (title != null) title.setText(R.string.campus_recording_error);
+        Toast.makeText(getContext(), messageId, Toast.LENGTH_LONG).show();
         if (message != null) {
             message.setText(messageId);
         }

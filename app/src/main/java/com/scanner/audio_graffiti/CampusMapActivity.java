@@ -117,6 +117,9 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     private MapLibreMap mapLibreMap;
     private CampusMapPanel fallbackCampusMapPanel;
     private VoiceRecorderSheet recorderSheet;
+    private String recordingReplyTo;
+    private String recordingParentId;
+    private CameraPosition restoredCamera;
     private MediaPlayer dropPlayer;
     private FirestoreHelper firestoreHelper;
     private FirebaseAuth mAuth;
@@ -195,6 +198,13 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+
+        if (state != null) {
+            restoredCamera = state.getParcelable("campus_camera");
+            currentSimulatedTarget = new LatLng(state.getDouble("campus_lat", UCF_STUDENT_UNION.getLatitude()),
+                    state.getDouble("campus_lng", UCF_STUDENT_UNION.getLongitude()));
+            isDevSimMode = state.getBoolean("campus_dev_sim");
+        }
 
         // Initialize MapLibre BEFORE layout inflation
         MapLibre.getInstance(this);
@@ -301,6 +311,13 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                     });
                 }
             });
+        }
+
+        if (state != null && state.getBundle("recorder_draft") != null) {
+            Bundle draft = state.getBundle("recorder_draft");
+            String replyTo = state.getString("recorder_reply_to");
+            String parentId = state.getString("recorder_parent_id");
+            root.post(() -> openRecorder(replyTo, parentId, draft));
         }
     }
 
@@ -668,7 +685,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
 
         mapLibreMap.setStyle(new Style.Builder().fromUri(mapStyleUrl), style -> {
             // Center map camera on UCF Student Union
-            mapLibreMap.moveCamera(CameraUpdateFactory.newCameraPosition(
+            mapLibreMap.moveCamera(CameraUpdateFactory.newCameraPosition(restoredCamera != null ? restoredCamera :
                     new CameraPosition.Builder()
                             .target(UCF_STUDENT_UNION)
                             .zoom(15.8)
@@ -1073,10 +1090,24 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     }
 
     private void startRecording(String replyToUsername, String parentDropId) {
+        openRecorder(replyToUsername, parentDropId, null);
+    }
+
+    private void openRecorder(String replyToUsername, String parentDropId, Bundle draft) {
         if (isFinishing() || (recorderSheet != null && recorderSheet.isShowing())) return;
+        if (mAuth.getCurrentUser() == null) {
+            Toast.makeText(this, "Please sign in before recording a voice drop.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        recordingReplyTo = replyToUsername;
+        recordingParentId = parentDropId;
 
         recorderSheet = new VoiceRecorderSheet(this, replyToUsername, (audioFile, durationSeconds) -> {
             FirebaseUser currentUser = mAuth.getCurrentUser();
+            if (currentUser == null) {
+                Toast.makeText(this, "Please sign in before posting. Your recording is still available.", Toast.LENGTH_LONG).show();
+                return false;
+            }
             SharedPreferences privacyPrefs = getSharedPreferences("privacy_prefs", MODE_PRIVATE);
             boolean isAnon = privacyPrefs.getBoolean("anonymous_memos", false);
 
@@ -1170,10 +1201,16 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
 
                 Toast.makeText(CampusMapActivity.this, "🎉 New Voice Drop pinned to map by " + authorName + "!", Toast.LENGTH_LONG).show();
             }
+            return true;
         });
 
+        if (draft != null && !recorderSheet.restoreDraftState(draft)) {
+            Toast.makeText(this, "The recording draft is no longer available. Please record again.", Toast.LENGTH_LONG).show();
+            recorderSheet = null;
+            return;
+        }
         recorderSheet.show();
-        recorderSheet.beginRecording();
+        if (draft == null) recorderSheet.beginRecording();
     }
 
     private void startWaveformAnimation(RecordingWaveformView waveformView) {
@@ -1429,8 +1466,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     protected void onStop() {
         if (mapView != null) mapView.onStop();
         if (recorderSheet != null) {
-            recorderSheet.stopCapture();
-            recorderSheet.pausePlayback();
+            recorderSheet.stopForLifecycle();
         }
         if (voiceMemosRealtimeRegistration != null) {
             voiceMemosRealtimeRegistration.remove();
@@ -1447,8 +1483,17 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
 
     @Override
     protected void onSaveInstanceState(@NonNull Bundle outState) {
-        super.onSaveInstanceState(outState);
+        if (mapLibreMap != null) outState.putParcelable("campus_camera", mapLibreMap.getCameraPosition());
+        outState.putDouble("campus_lat", currentSimulatedTarget.getLatitude());
+        outState.putDouble("campus_lng", currentSimulatedTarget.getLongitude());
+        outState.putBoolean("campus_dev_sim", isDevSimMode);
+        if (recorderSheet != null && recorderSheet.isShowing()) {
+            outState.putBundle("recorder_draft", recorderSheet.saveDraftState());
+            outState.putString("recorder_reply_to", recordingReplyTo);
+            outState.putString("recorder_parent_id", recordingParentId);
+        }
         if (mapView != null) mapView.onSaveInstanceState(outState);
+        super.onSaveInstanceState(outState);
     }
 
     @Override
@@ -1460,7 +1505,10 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     @Override
     protected void onDestroy() {
         if (mapView != null) mapView.onDestroy();
-        if (recorderSheet != null) recorderSheet.dismiss();
+        if (recorderSheet != null) {
+            if (isChangingConfigurations()) recorderSheet.dismissForRecreation();
+            else recorderSheet.dismiss();
+        }
         if (voiceMemosRealtimeRegistration != null) {
             voiceMemosRealtimeRegistration.remove();
             voiceMemosRealtimeRegistration = null;

@@ -17,6 +17,11 @@ import com.scanner.audio_graffiti.ui.ThemeUtils;
  */
 public class SettingHelpActivity extends AppCompatActivity {
 
+    private AlertDialog feedbackDialog;
+    private EditText feedbackInput;
+    private String restoredDraft;
+
+
     private int versionClickCount = 0;
 
     @Override
@@ -25,6 +30,10 @@ public class SettingHelpActivity extends AppCompatActivity {
         setContentView(R.layout.setting_help_page);
 
         ThemeUtils.applyTheme(this);
+        if (savedInstanceState != null && savedInstanceState.getBoolean("feedback_dialog")) {
+            restoredDraft = savedInstanceState.getString("feedback_draft", "");
+            getWindow().getDecorView().post(this::showReportBugDialog);
+        }
 
         // Circular Back Button -> Returns to Settings main screen
         View backButton = findViewById(R.id.back_button_card);
@@ -98,12 +107,14 @@ public class SettingHelpActivity extends AppCompatActivity {
         int paddingPx = (int) (20 * getResources().getDisplayMetrics().density);
         container.setPadding(paddingPx, paddingPx, paddingPx, paddingPx);
 
-        final EditText feedbackInput = new EditText(this);
+        feedbackInput = new EditText(this);
         feedbackInput.setHint("Describe the bug or share your feedback...");
         feedbackInput.setLines(4);
         container.addView(feedbackInput);
+        if (restoredDraft != null) feedbackInput.setText(restoredDraft);
+        restoredDraft = null;
 
-        new AlertDialog.Builder(this)
+        feedbackDialog = new AlertDialog.Builder(this)
                 .setTitle("Report Bug / Feedback")
                 .setView(container)
                 .setPositiveButton("Submit Feedback", (dialog, which) -> {
@@ -127,6 +138,21 @@ public class SettingHelpActivity extends AppCompatActivity {
                         "Powered by Firebase Auth, Cloud Firestore & Android Room.")
                 .setPositiveButton("OK", (dialog, which) -> dialog.dismiss())
                 .show();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        if (feedbackDialog != null && feedbackDialog.isShowing()) {
+            state.putBoolean("feedback_dialog", true);
+            state.putString("feedback_draft", feedbackInput.getText().toString());
+        }
+        super.onSaveInstanceState(state);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (feedbackDialog != null) feedbackDialog.dismiss();
+        super.onDestroy();
     }
 
     @Override

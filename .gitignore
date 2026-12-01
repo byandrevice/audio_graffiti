@@ -13,6 +13,7 @@ local.properties
 
 # Local documentation and working context
 [Rr][Ee][Aa][Dd][Mm][Ee]*
+!/README.md
 PROJECT_CONTEXT.md
 
 # Browser-preview files (not part of the native Android app)

@@ -50,6 +50,12 @@ public class ReportUserActivity extends AppCompatActivity {
         reportReasonsRadioGroup = findViewById(R.id.reportReasons_radioGroup);
         submitReportButton = findViewById(R.id.submitReport_button);
 
+        // Radio buttons are inside cards in both layouts, so wire their group explicitly.
+        for (int id : new int[]{R.id.reason_harassment, R.id.reason_hate, R.id.reason_spam, R.id.reason_privacy}) {
+            findViewById(id).setOnClickListener(v -> reportReasonsRadioGroup.check(v.getId()));
+        }
+        reportReasonsRadioGroup.check(R.id.reason_harassment);
+
         // Apply active Spring Color Theme
         ThemeUtils.applyTheme(this);
 
@@ -96,6 +102,18 @@ public class ReportUserActivity extends AppCompatActivity {
         if (submitReportButton != null) {
             submitReportButton.setOnClickListener(v -> handleReportSubmission());
         }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        state.putInt("report_reason", reportReasonsRadioGroup.getCheckedRadioButtonId());
+        super.onSaveInstanceState(state);
+    }
+
+    @Override
+    protected void onRestoreInstanceState(Bundle state) {
+        super.onRestoreInstanceState(state);
+        reportReasonsRadioGroup.check(state.getInt("report_reason", R.id.reason_harassment));
     }
 
     @Override

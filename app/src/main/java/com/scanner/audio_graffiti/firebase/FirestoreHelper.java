@@ -2,6 +2,7 @@ package com.scanner.audio_graffiti.firebase;
 
 import android.util.Log;
 import com.google.android.gms.tasks.OnSuccessListener;
+import com.google.android.gms.tasks.Task;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.EventListener;
 import com.google.firebase.firestore.FirebaseFirestore;
@@ -23,7 +24,7 @@ public class FirestoreHelper {
     }
 
     // Save or update User in Firestore 'users' collection using UID
-    public void saveUserToFirestoreWithUid(String uid, User user) {
+    public Task<Void> saveUserToFirestoreWithUid(String uid, User user) {
         Map<String, Object> userData = new HashMap<>();
         userData.put("uid", uid);
         userData.put("user_name", user.getUserName());
@@ -35,7 +36,7 @@ public class FirestoreHelper {
 
         String docId = (uid != null && !uid.isEmpty()) ? uid : String.valueOf(user.getUserId());
 
-        firestore.collection("users")
+        return firestore.collection("users")
                 .document(docId)
                 .set(userData)
                 .addOnFailureListener(e -> Log.e(TAG, "saveUserToFirestoreWithUid error: " + e.getMessage()));

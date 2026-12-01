@@ -3,7 +3,8 @@ package com.scanner.audio_graffiti;
 import android.content.Intent;
 import android.os.Bundle;
 import android.text.TextUtils;
-import android.util.Log;
+import android.util.Patterns;
+import androidx.lifecycle.ViewModelProvider;
 import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -11,10 +12,6 @@ import android.widget.EditText;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
-import com.google.firebase.auth.FirebaseAuth;
-import com.google.firebase.auth.FirebaseUser;
-import com.scanner.audio_graffiti.database.entity.User;
-import com.scanner.audio_graffiti.firebase.FirestoreHelper;
 import com.scanner.audio_graffiti.ui.ThemeUtils;
 
 /**
@@ -23,13 +20,12 @@ import com.scanner.audio_graffiti.ui.ThemeUtils;
  */
 public class RegisterActivity extends AppCompatActivity {
 
-    private static final String TAG = "RegisterActivity";
     private EditText emailInput;
     private EditText displayNameInput;
     private EditText passwordInput;
     private EditText confirmPasswordInput;
     private CheckBox termsCheckbox;
-    private FirebaseAuth mAuth;
+    private AuthViewModel authState;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -38,7 +34,7 @@ public class RegisterActivity extends AppCompatActivity {
 
         ThemeUtils.applyTheme(this);
 
-        mAuth = FirebaseAuth.getInstance();
+        authState = new ViewModelProvider(this).get(AuthViewModel.class);
         emailInput = findViewById(R.id.mail_hint);
         displayNameInput = findViewById(R.id.display_hint);
         passwordInput = findViewById(R.id.pass_hint);
@@ -57,12 +53,12 @@ public class RegisterActivity extends AppCompatActivity {
             createAccountButton.setOnClickListener(v -> {
                 String email = emailInput != null ? emailInput.getText().toString().trim() : "";
                 String displayName = displayNameInput != null ? displayNameInput.getText().toString().trim() : "";
-                String password = passwordInput != null ? passwordInput.getText().toString().trim() : "";
-                String confirmPassword = confirmPasswordInput != null ? confirmPasswordInput.getText().toString().trim() : "";
+                String password = passwordInput != null ? passwordInput.getText().toString() : "";
+                String confirmPassword = confirmPasswordInput != null ? confirmPasswordInput.getText().toString() : "";
 
-                if (TextUtils.isEmpty(email)) {
-                    if (emailInput != null) emailInput.setError("Please enter your UCF email");
-                    Toast.makeText(RegisterActivity.this, "Please enter your UCF email", Toast.LENGTH_SHORT).show();
+                if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+                    if (emailInput != null) emailInput.setError("Please enter a valid email");
+                    Toast.makeText(RegisterActivity.this, "Please enter a valid email", Toast.LENGTH_SHORT).show();
                     return;
                 }
 
@@ -95,47 +91,7 @@ public class RegisterActivity extends AppCompatActivity {
                     return;
                 }
 
-                // Register with Firebase Authentication
-                mAuth.createUserWithEmailAndPassword(email, password)
-                    .addOnCompleteListener(this, task -> {
-                        if (task.isSuccessful()) {
-                            FirebaseUser firebaseUser = mAuth.getCurrentUser();
-                            String uid = firebaseUser != null ? firebaseUser.getUid() : "";
-
-                            // Create User entity object
-                            String timestamp = String.valueOf(System.currentTimeMillis());
-                            User newUser = new User(
-                                displayName,    // userName
-                                "",             // fname
-                                "",             // lname
-                                "",             // bio
-                                "",             // avatarUrl
-                                email,          // email
-                                "",             // password
-                                false,          // isBanned
-                                false,          // isAnonymous
-                                timestamp       // createAt
-                            );
-
-                            // Save User to Cloud Firestore 'users' collection
-                            try {
-                                FirestoreHelper firestoreHelper = new FirestoreHelper();
-                                firestoreHelper.saveUserToFirestoreWithUid(uid, newUser);
-                            } catch (Exception e) {
-                                Log.e(TAG, "Error saving user to Firestore: " + e.getMessage(), e);
-                            }
-
-                            Toast.makeText(RegisterActivity.this, "Account created successfully!", Toast.LENGTH_SHORT).show();
-                            Intent intent = new Intent(RegisterActivity.this, CampusMapActivity.class);
-                            startActivity(intent);
-                            finish();
-                        } else {
-                            Exception e = task.getException();
-                            Log.e(TAG, "Sign Up Failed", e);
-                            String errorMsg = e != null ? e.getMessage() : "Registration failed";
-                            Toast.makeText(RegisterActivity.this, "Sign Up Failed: " + errorMsg, Toast.LENGTH_LONG).show();
-                        }
-                    });
+                authState.register(email, displayName, password);
             });
         }
 
@@ -148,6 +104,25 @@ public class RegisterActivity extends AppCompatActivity {
                 finish();
             });
         }
+
+        authState.getState().observe(this, state -> {
+            createAccountButton.setEnabled(!state.busy);
+            createAccountButton.setText(state.busy ? "Creating account…" : "CREATE ACCOUNT");
+            for (EditText input : new EditText[]{emailInput, displayNameInput, passwordInput, confirmPasswordInput}) {
+                input.setEnabled(!state.busy);
+            }
+            if (termsCheckbox != null) termsCheckbox.setEnabled(!state.busy);
+            if (loginLink != null) loginLink.setEnabled(!state.busy);
+            if (state.success) {
+                Toast.makeText(this, "Account created successfully!", Toast.LENGTH_SHORT).show();
+                Intent intent = new Intent(this, CampusMapActivity.class);
+                intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                startActivity(intent);
+                finish();
+            } else if (state.error != null) {
+                Toast.makeText(this, state.error, Toast.LENGTH_LONG).show();
+            }
+        });
     }
 
     @Override

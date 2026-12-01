@@ -55,6 +55,12 @@ public class SettingAccountActivity extends AppCompatActivity {
 
     private FirebaseAuth mAuth;
     private FirestoreHelper firestoreHelper;
+    private boolean restoredForm;
+    private AlertDialog passwordDialog;
+    private EditText newPasswordField;
+    private EditText confirmPasswordField;
+    private String restoredPassword;
+    private String restoredConfirmation;
 
     // Gallery / Photo Picker Launcher for Avatar selection
     private final ActivityResultLauncher<String> avatarPickerLauncher = registerForActivityResult(
@@ -80,7 +86,14 @@ public class SettingAccountActivity extends AppCompatActivity {
         emailTextView = findViewById(R.id.email_textView);
         avatarImageView = findViewById(R.id.avatar_imageView);
 
+        restoredForm = savedInstanceState != null;
+
         loadAccountData();
+        if (savedInstanceState != null && savedInstanceState.getBoolean("password_dialog")) {
+            restoredPassword = savedInstanceState.getString("password_draft", "");
+            restoredConfirmation = savedInstanceState.getString("password_confirmation", "");
+            getWindow().getDecorView().post(this::showChangePasswordDialog);
+        }
 
         // Circular Back Button -> Returns to Settings main screen
         View backButton = findViewById(R.id.back_button_card);
@@ -150,9 +163,9 @@ public class SettingAccountActivity extends AppCompatActivity {
             String email = currentUser.getEmail() != null ? currentUser.getEmail() : "";
             String displayName = currentUser.getDisplayName() != null ? currentUser.getDisplayName() : "User";
 
-            if (emailEdit != null) emailEdit.setText(email);
+            if (emailEdit != null && !restoredForm) emailEdit.setText(email);
             if (emailTextView != null) emailTextView.setText(email);
-            if (userNameEdit != null) userNameEdit.setText(displayName);
+            if (userNameEdit != null && !restoredForm) userNameEdit.setText(displayName);
             if (usernameTextView != null) usernameTextView.setText(displayName);
 
             // Fetch latest user details from Firestore
@@ -162,11 +175,11 @@ public class SettingAccountActivity extends AppCompatActivity {
                     String firestoreEmail = documentSnapshot.getString("email");
 
                     if (!TextUtils.isEmpty(firestoreName)) {
-                        if (userNameEdit != null) userNameEdit.setText(firestoreName);
+                        if (userNameEdit != null && !restoredForm) userNameEdit.setText(firestoreName);
                         if (usernameTextView != null) usernameTextView.setText(firestoreName);
                     }
                     if (!TextUtils.isEmpty(firestoreEmail)) {
-                        if (emailEdit != null) emailEdit.setText(firestoreEmail);
+                        if (emailEdit != null && !restoredForm) emailEdit.setText(firestoreEmail);
                         if (emailTextView != null) emailTextView.setText(firestoreEmail);
                     }
                 }
@@ -281,6 +294,12 @@ public class SettingAccountActivity extends AppCompatActivity {
         params.topMargin = (int) (12 * getResources().getDisplayMetrics().density);
         confirmPasswordInput.setLayoutParams(params);
         container.addView(confirmPasswordInput);
+        newPasswordField = newPasswordInput;
+        confirmPasswordField = confirmPasswordInput;
+        if (restoredPassword != null) newPasswordInput.setText(restoredPassword);
+        if (restoredConfirmation != null) confirmPasswordInput.setText(restoredConfirmation);
+        restoredPassword = null;
+        restoredConfirmation = null;
 
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Edit Password")
@@ -289,12 +308,13 @@ public class SettingAccountActivity extends AppCompatActivity {
                 .setNegativeButton("Cancel", (dialogInterface, i) -> dialogInterface.dismiss())
                 .create();
 
+        passwordDialog = dialog;
         dialog.show();
 
         // Custom listener so dialog stays open on validation error
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            String newPassword = newPasswordInput.getText().toString().trim();
-            String confirmPassword = confirmPasswordInput.getText().toString().trim();
+            String newPassword = newPasswordInput.getText().toString();
+            String confirmPassword = confirmPasswordInput.getText().toString();
 
             if (TextUtils.isEmpty(newPassword)) {
                 newPasswordInput.setError("Please enter a new password");
@@ -348,6 +368,22 @@ public class SettingAccountActivity extends AppCompatActivity {
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        if (passwordDialog != null && passwordDialog.isShowing()) {
+            state.putBoolean("password_dialog", true);
+            state.putString("password_draft", newPasswordField.getText().toString());
+            state.putString("password_confirmation", confirmPasswordField.getText().toString());
+        }
+        super.onSaveInstanceState(state);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (passwordDialog != null) passwordDialog.dismiss();
+        super.onDestroy();
     }
 
     private void handleLogout() {

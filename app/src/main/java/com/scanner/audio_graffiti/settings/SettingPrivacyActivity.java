@@ -25,6 +25,11 @@ import java.util.Set;
  */
 public class SettingPrivacyActivity extends AppCompatActivity {
 
+    private AlertDialog blockDialog;
+    private EditText usernameInput;
+    private String restoredDraft;
+
+
     private static final String PREFS_NAME = "privacy_prefs";
 
     private MaterialSwitch switchAnonymous;
@@ -36,6 +41,10 @@ public class SettingPrivacyActivity extends AppCompatActivity {
         setContentView(R.layout.setting_privacy_page);
 
         ThemeUtils.applyTheme(this);
+        if (savedInstanceState != null && savedInstanceState.getBoolean("block_dialog")) {
+            restoredDraft = savedInstanceState.getString("block_draft", "");
+            getWindow().getDecorView().post(this::showAddBlockUserDialog);
+        }
 
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
 
@@ -108,11 +117,13 @@ public class SettingPrivacyActivity extends AppCompatActivity {
         int paddingPx = (int) (20 * getResources().getDisplayMetrics().density);
         container.setPadding(paddingPx, paddingPx, paddingPx, paddingPx);
 
-        final EditText usernameInput = new EditText(this);
+        usernameInput = new EditText(this);
         usernameInput.setHint("Enter username (e.g. @campusknight)");
         container.addView(usernameInput);
+        if (restoredDraft != null) usernameInput.setText(restoredDraft);
+        restoredDraft = null;
 
-        new AlertDialog.Builder(this)
+        blockDialog = new AlertDialog.Builder(this)
                 .setTitle("Block Account")
                 .setMessage("Blocked accounts will be muted and hidden from your UCF campus map.")
                 .setView(container)
@@ -127,6 +138,21 @@ public class SettingPrivacyActivity extends AppCompatActivity {
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        if (blockDialog != null && blockDialog.isShowing()) {
+            state.putBoolean("block_dialog", true);
+            state.putString("block_draft", usernameInput.getText().toString());
+        }
+        super.onSaveInstanceState(state);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (blockDialog != null) blockDialog.dismiss();
+        super.onDestroy();
     }
 
     @Override

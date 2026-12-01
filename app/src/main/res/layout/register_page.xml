@@ -148,7 +148,7 @@
                 android:id="@+id/pass_hint"
                 android:layout_width="match_parent"
                 android:layout_height="50dp"
-                android:hint="At least 8 characters"
+                android:hint="At least 6 characters"
                 android:inputType="textPassword" />
         </com.google.android.material.textfield.TextInputLayout>
 

@@ -83,7 +83,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
-import java.io.IOException;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -746,6 +745,10 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         mapLibreMap.getUiSettings().setDoubleTapGesturesEnabled(true);
         mapLibreMap.getUiSettings().setRotateGesturesEnabled(true);
         mapLibreMap.getUiSettings().setTiltGesturesEnabled(true);
+
+        // Hide MapLibre Logo & Attribution Watermark from bottom frame!
+        mapLibreMap.getUiSettings().setLogoEnabled(false);
+        mapLibreMap.getUiSettings().setAttributionEnabled(false);
 
         // Load Free Vector Street Map Style (CARTO Voyager / OpenStreetMap)
         String mapStyleUrl = "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json";

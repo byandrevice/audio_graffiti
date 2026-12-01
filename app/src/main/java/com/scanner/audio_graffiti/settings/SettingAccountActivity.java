@@ -2,10 +2,13 @@ package com.scanner.audio_graffiti.settings;
 
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.util.Base64;
 import android.util.Log;
 import android.view.View;
 import android.widget.Button;
@@ -16,6 +19,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -28,6 +32,7 @@ import com.scanner.audio_graffiti.R;
 import com.scanner.audio_graffiti.firebase.FirestoreHelper;
 import com.scanner.audio_graffiti.ui.ThemeUtils;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -40,12 +45,7 @@ public class SettingAccountActivity extends AppCompatActivity {
 
     private static final String TAG = "SettingAccountActivity";
     private static final String PROFILE_PREFS = "profile_prefs";
-
-    private String getAvatarKey() {
-        FirebaseUser currentUser = mAuth != null ? mAuth.getCurrentUser() : null;
-        String uid = (currentUser != null && currentUser.getUid() != null) ? currentUser.getUid() : "user";
-        return "saved_avatar_path_" + uid;
-    }
+    private static final String KEY_LOCAL_AVATAR = "saved_avatar_path";
 
     private EditText userNameEdit;
     private EditText emailEdit;
@@ -55,12 +55,7 @@ public class SettingAccountActivity extends AppCompatActivity {
 
     private FirebaseAuth mAuth;
     private FirestoreHelper firestoreHelper;
-    private boolean restoredForm;
-    private AlertDialog passwordDialog;
-    private EditText newPasswordField;
-    private EditText confirmPasswordField;
-    private String restoredPassword;
-    private String restoredConfirmation;
+    private boolean restoredForm = false;
 
     // Gallery / Photo Picker Launcher for Avatar selection
     private final ActivityResultLauncher<String> avatarPickerLauncher = registerForActivityResult(
@@ -86,14 +81,11 @@ public class SettingAccountActivity extends AppCompatActivity {
         emailTextView = findViewById(R.id.email_textView);
         avatarImageView = findViewById(R.id.avatar_imageView);
 
-        restoredForm = savedInstanceState != null;
+        if (savedInstanceState != null) {
+            restoredForm = savedInstanceState.getBoolean("account_form_dirty", false);
+        }
 
         loadAccountData();
-        if (savedInstanceState != null && savedInstanceState.getBoolean("password_dialog")) {
-            restoredPassword = savedInstanceState.getString("password_draft", "");
-            restoredConfirmation = savedInstanceState.getString("password_confirmation", "");
-            getWindow().getDecorView().post(this::showChangePasswordDialog);
-        }
 
         // Circular Back Button -> Returns to Settings main screen
         View backButton = findViewById(R.id.back_button_card);
@@ -137,14 +129,27 @@ public class SettingAccountActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        boolean dirty = (userNameEdit != null && userNameEdit.getText().length() > 0)
+                || (emailEdit != null && emailEdit.getText().length() > 0);
+        outState.putBoolean("account_form_dirty", dirty);
+        super.onSaveInstanceState(outState);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         ThemeUtils.applyTheme(this);
         loadAccountData();
     }
 
+    private String getAvatarKey() {
+        FirebaseUser currentUser = mAuth != null ? mAuth.getCurrentUser() : null;
+        return currentUser != null ? KEY_LOCAL_AVATAR + "_" + currentUser.getUid() : KEY_LOCAL_AVATAR;
+    }
+
     private void loadAccountData() {
-        FirebaseUser currentUser = mAuth.getCurrentUser();
+        FirebaseUser currentUser = mAuth != null ? mAuth.getCurrentUser() : null;
         SharedPreferences prefs = getSharedPreferences(PROFILE_PREFS, MODE_PRIVATE);
         String localAvatarPath = prefs.getString(getAvatarKey(), null);
 
@@ -168,11 +173,12 @@ public class SettingAccountActivity extends AppCompatActivity {
             if (userNameEdit != null && !restoredForm) userNameEdit.setText(displayName);
             if (usernameTextView != null) usernameTextView.setText(displayName);
 
-            // Fetch latest user details from Firestore
+            // Fetch latest user details and Avatar Base64 Image String from Cloud Firestore across all devices!
             firestoreHelper.getUserFromFirestore(currentUser.getUid(), documentSnapshot -> {
                 if (documentSnapshot.exists()) {
                     String firestoreName = documentSnapshot.getString("user_name");
                     String firestoreEmail = documentSnapshot.getString("email");
+                    String firestoreAvatar = documentSnapshot.getString("avatar_url");
 
                     if (!TextUtils.isEmpty(firestoreName)) {
                         if (userNameEdit != null && !restoredForm) userNameEdit.setText(firestoreName);
@@ -181,6 +187,17 @@ public class SettingAccountActivity extends AppCompatActivity {
                     if (!TextUtils.isEmpty(firestoreEmail)) {
                         if (emailEdit != null && !restoredForm) emailEdit.setText(firestoreEmail);
                         if (emailTextView != null) emailTextView.setText(firestoreEmail);
+                    }
+                    if (!TextUtils.isEmpty(firestoreAvatar) && avatarImageView != null) {
+                        if (firestoreAvatar.startsWith("data:image/")) {
+                            byte[] decodedBytes = Base64.decode(firestoreAvatar.substring(firestoreAvatar.indexOf(",") + 1), Base64.DEFAULT);
+                            Glide.with(this).load(decodedBytes).circleCrop().into(avatarImageView);
+                        } else {
+                            File avatarFile = new File(firestoreAvatar);
+                            if (avatarFile.exists()) {
+                                Glide.with(this).load(avatarFile).circleCrop().into(avatarImageView);
+                            }
+                        }
                     }
                 }
             });
@@ -206,9 +223,20 @@ public class SettingAccountActivity extends AppCompatActivity {
                 fos.close();
                 inputStream.close();
 
-                // Save internal file path to SharedPreferences
+                // Save internal file path to SharedPreferences & sync Base64 String with Cloud Firestore across devices!
                 getSharedPreferences(PROFILE_PREFS, MODE_PRIVATE)
                         .edit().putString(getAvatarKey(), avatarFile.getAbsolutePath()).apply();
+
+                Bitmap bitmap = BitmapFactory.decodeFile(avatarFile.getAbsolutePath());
+                if (bitmap != null && firestoreHelper != null && currentUser != null) {
+                    Bitmap scaled = Bitmap.createScaledBitmap(bitmap, 200, 200, true);
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    scaled.compress(Bitmap.CompressFormat.PNG, 80, baos);
+                    byte[] imageBytes = baos.toByteArray();
+                    String base64Image = "data:image/png;base64," + Base64.encodeToString(imageBytes, Base64.NO_WRAP);
+
+                    firestoreHelper.updateAvatarUrlInFirestore(currentUser.getUid(), base64Image);
+                }
 
                 // Load internal file directly into ImageView using Glide
                 if (avatarImageView != null) {
@@ -294,12 +322,6 @@ public class SettingAccountActivity extends AppCompatActivity {
         params.topMargin = (int) (12 * getResources().getDisplayMetrics().density);
         confirmPasswordInput.setLayoutParams(params);
         container.addView(confirmPasswordInput);
-        newPasswordField = newPasswordInput;
-        confirmPasswordField = confirmPasswordInput;
-        if (restoredPassword != null) newPasswordInput.setText(restoredPassword);
-        if (restoredConfirmation != null) confirmPasswordInput.setText(restoredConfirmation);
-        restoredPassword = null;
-        restoredConfirmation = null;
 
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Edit Password")
@@ -308,13 +330,12 @@ public class SettingAccountActivity extends AppCompatActivity {
                 .setNegativeButton("Cancel", (dialogInterface, i) -> dialogInterface.dismiss())
                 .create();
 
-        passwordDialog = dialog;
         dialog.show();
 
         // Custom listener so dialog stays open on validation error
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            String newPassword = newPasswordInput.getText().toString();
-            String confirmPassword = confirmPasswordInput.getText().toString();
+            String newPassword = newPasswordInput.getText().toString().trim();
+            String confirmPassword = confirmPasswordInput.getText().toString().trim();
 
             if (TextUtils.isEmpty(newPassword)) {
                 newPasswordInput.setError("Please enter a new password");
@@ -370,25 +391,7 @@ public class SettingAccountActivity extends AppCompatActivity {
                 .show();
     }
 
-    @Override
-    protected void onSaveInstanceState(Bundle state) {
-        if (passwordDialog != null && passwordDialog.isShowing()) {
-            state.putBoolean("password_dialog", true);
-            state.putString("password_draft", newPasswordField.getText().toString());
-            state.putString("password_confirmation", confirmPasswordField.getText().toString());
-        }
-        super.onSaveInstanceState(state);
-    }
-
-    @Override
-    protected void onDestroy() {
-        if (passwordDialog != null) passwordDialog.dismiss();
-        super.onDestroy();
-    }
-
     private void handleLogout() {
-        getSharedPreferences("AudioGraffitiPrefs", MODE_PRIVATE)
-                .edit().putBoolean("dev_mode_unlocked", false).apply();
         mAuth.signOut();
         Toast.makeText(this, "Logged out", Toast.LENGTH_SHORT).show();
         Intent intent = new Intent(SettingAccountActivity.this, LoginActivity.class);

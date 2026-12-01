@@ -2,24 +2,22 @@ package com.scanner.audio_graffiti;
 
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.res.Configuration;
-import android.graphics.Color;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.TextUtils;
+import android.util.Base64;
 import android.util.Log;
 import android.view.View;
-import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.appcompat.app.AppCompatDelegate;
-import com.bumptech.glide.Glide;
-import com.google.android.material.card.MaterialCardView;
 
+import com.bumptech.glide.Glide;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
 import com.scanner.audio_graffiti.firebase.FirestoreHelper;
@@ -29,33 +27,28 @@ import com.scanner.audio_graffiti.settings.SettingLocationActivity;
 import com.scanner.audio_graffiti.settings.SettingNotificationActivity;
 import com.scanner.audio_graffiti.settings.SettingPersonalizationActivity;
 import com.scanner.audio_graffiti.settings.SettingPrivacyActivity;
+import com.scanner.audio_graffiti.ui.ThemeUtils;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 
 /**
- * Handles the Main Settings Hub Screen (setting_page.xml).
- * Connects user navigation to Account, Personalization, Location, Notifications, Privacy, and Help.
- * Allows avatar photo selection and internal storage saving.
+ * Main Settings Hub Activity (setting_page.xml).
+ * Provides quick access to Account, Personalization, Location, Notifications, Privacy, Help, and Log Out.
  */
 public class SettingsActivity extends AppCompatActivity {
 
     private static final String TAG = "SettingsActivity";
     private static final String PROFILE_PREFS = "profile_prefs";
-
-    private String getAvatarKey() {
-        FirebaseUser currentUser = mAuth != null ? mAuth.getCurrentUser() : null;
-        String uid = (currentUser != null && currentUser.getUid() != null) ? currentUser.getUid() : "user";
-        return "saved_avatar_path_" + uid;
-    }
-
-    private TextView usernameTextView;
-    private TextView emailTextView;
-    private ImageView avatarImageView;
+    private static final String KEY_LOCAL_AVATAR = "saved_avatar_path";
 
     private FirebaseAuth mAuth;
     private FirestoreHelper firestoreHelper;
+    private ImageView avatarImageView;
+    private TextView usernameTextView;
+    private TextView emailTextView;
 
     // Gallery Photo Picker Launcher for Avatar selection
     private final ActivityResultLauncher<String> avatarPickerLauncher = registerForActivityResult(
@@ -70,72 +63,87 @@ public class SettingsActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.setting_page);
 
+        ThemeUtils.applyTheme(this);
+
         mAuth = FirebaseAuth.getInstance();
         firestoreHelper = new FirestoreHelper();
 
+        avatarImageView = findViewById(R.id.avatar_imageView);
         usernameTextView = findViewById(R.id.username_textView);
         emailTextView = findViewById(R.id.email_textView);
-        avatarImageView = findViewById(R.id.avatar_imageView);
 
         loadUserData();
-        applyPersonalizationTheme();
 
-        // Avatar Image & Plus Badge Clicks -> Opens Photo Picker
+        // Circular Back Button -> Returns to Campus Map
+        View backButton = findViewById(R.id.back_button_card);
+        if (backButton != null) {
+            backButton.setOnClickListener(v -> finish());
+        }
+
+        // Tapping Avatar Container -> Opens Photo Picker
         View avatarContainer = findViewById(R.id.avatar_container);
-        View addAvatarBadge = findViewById(R.id.add_avatar_badge);
-
         View.OnClickListener avatarClickListener = v -> avatarPickerLauncher.launch("image/*");
-
         if (avatarContainer != null) avatarContainer.setOnClickListener(avatarClickListener);
-        if (addAvatarBadge != null) addAvatarBadge.setOnClickListener(avatarClickListener);
         if (avatarImageView != null) avatarImageView.setOnClickListener(avatarClickListener);
 
-        // Edit Profile Button -> Opens Account Settings page (setting_account_page.xml)
-        View editProfileButton = findViewById(R.id.editProfile_button);
-        if (editProfileButton != null) {
-            editProfileButton.setOnClickListener(v -> 
-                startActivity(new Intent(SettingsActivity.this, SettingAccountActivity.class)));
+        // Profile Section -> Opens Account Settings
+        View profileSection = findViewById(R.id.profile_section);
+        if (profileSection != null) {
+            profileSection.setOnClickListener(v -> {
+                Intent intent = new Intent(SettingsActivity.this, SettingAccountActivity.class);
+                startActivity(intent);
+            });
         }
 
-        // 1. Personalization Option (setting_personalization.xml)
-        View optionPersonalization = findViewById(R.id.option_personalization);
-        if (optionPersonalization != null) {
-            optionPersonalization.setOnClickListener(v -> 
-                startActivity(new Intent(SettingsActivity.this, SettingPersonalizationActivity.class)));
+        // Personalization Option
+        View rowPersonalization = findViewById(R.id.option_personalization);
+        if (rowPersonalization != null) {
+            rowPersonalization.setOnClickListener(v -> {
+                Intent intent = new Intent(SettingsActivity.this, SettingPersonalizationActivity.class);
+                startActivity(intent);
+            });
         }
 
-        // 2. Location Settings Option
-        View optionLocation = findViewById(R.id.option_location);
-        if (optionLocation != null) {
-            optionLocation.setOnClickListener(v -> 
-                startActivity(new Intent(SettingsActivity.this, SettingLocationActivity.class)));
+        // Location Option
+        View rowLocation = findViewById(R.id.option_location);
+        if (rowLocation != null) {
+            rowLocation.setOnClickListener(v -> {
+                Intent intent = new Intent(SettingsActivity.this, SettingLocationActivity.class);
+                startActivity(intent);
+            });
         }
 
-        // 3. Notifications Option
-        View optionNotifications = findViewById(R.id.option_notifications);
-        if (optionNotifications != null) {
-            optionNotifications.setOnClickListener(v -> 
-                startActivity(new Intent(SettingsActivity.this, SettingNotificationActivity.class)));
+        // Notifications Option
+        View rowNotifications = findViewById(R.id.option_notifications);
+        if (rowNotifications != null) {
+            rowNotifications.setOnClickListener(v -> {
+                Intent intent = new Intent(SettingsActivity.this, SettingNotificationActivity.class);
+                startActivity(intent);
+            });
         }
 
-        // 4. Privacy & Safety Option
-        View optionPrivacy = findViewById(R.id.option_privacy);
-        if (optionPrivacy != null) {
-            optionPrivacy.setOnClickListener(v -> 
-                startActivity(new Intent(SettingsActivity.this, SettingPrivacyActivity.class)));
+        // Privacy Option
+        View rowPrivacy = findViewById(R.id.option_privacy);
+        if (rowPrivacy != null) {
+            rowPrivacy.setOnClickListener(v -> {
+                Intent intent = new Intent(SettingsActivity.this, SettingPrivacyActivity.class);
+                startActivity(intent);
+            });
         }
 
-        // 5. Help & Feedback Option
-        View optionHelp = findViewById(R.id.option_help);
-        if (optionHelp != null) {
-            optionHelp.setOnClickListener(v -> 
-                startActivity(new Intent(SettingsActivity.this, SettingHelpActivity.class)));
+        // Help Option
+        View rowHelp = findViewById(R.id.option_help);
+        if (rowHelp != null) {
+            rowHelp.setOnClickListener(v -> {
+                Intent intent = new Intent(SettingsActivity.this, SettingHelpActivity.class);
+                startActivity(intent);
+            });
         }
 
-        // LOG OUT button -> Returns to LoginActivity and clears backstack
-        View logoutButton = findViewById(R.id.logout_button);
-        if (logoutButton != null) {
-            logoutButton.setOnClickListener(v -> {
+        // Log Out Button -> Clears session and returns to Login
+        View btnLogout = findViewById(R.id.logout_button);
+        if (btnLogout != null) {
+            btnLogout.setOnClickListener(v -> {
                 getSharedPreferences("AudioGraffitiPrefs", MODE_PRIVATE)
                         .edit().putBoolean("dev_mode_unlocked", false).apply();
                 mAuth.signOut();
@@ -151,8 +159,13 @@ public class SettingsActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        ThemeUtils.applyTheme(this);
         loadUserData();
-        applyPersonalizationTheme();
+    }
+
+    private String getAvatarKey() {
+        FirebaseUser currentUser = mAuth != null ? mAuth.getCurrentUser() : null;
+        return currentUser != null ? KEY_LOCAL_AVATAR + "_" + currentUser.getUid() : KEY_LOCAL_AVATAR;
     }
 
     private void saveAvatarToInternalStorage(Uri imageUri) {
@@ -177,6 +190,17 @@ public class SettingsActivity extends AppCompatActivity {
                 getSharedPreferences(PROFILE_PREFS, MODE_PRIVATE)
                         .edit().putString(getAvatarKey(), avatarFile.getAbsolutePath()).apply();
 
+                Bitmap bitmap = BitmapFactory.decodeFile(avatarFile.getAbsolutePath());
+                if (bitmap != null && firestoreHelper != null && currentUser != null) {
+                    Bitmap scaled = Bitmap.createScaledBitmap(bitmap, 200, 200, true);
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    scaled.compress(Bitmap.CompressFormat.PNG, 80, baos);
+                    byte[] imageBytes = baos.toByteArray();
+                    String base64Image = "data:image/png;base64," + Base64.encodeToString(imageBytes, Base64.NO_WRAP);
+
+                    firestoreHelper.updateAvatarUrlInFirestore(currentUser.getUid(), base64Image);
+                }
+
                 if (avatarImageView != null) {
                     Glide.with(this)
                             .load(avatarFile)
@@ -189,97 +213,6 @@ public class SettingsActivity extends AppCompatActivity {
         } catch (Exception e) {
             Log.e(TAG, "Error saving avatar to internal storage", e);
             Toast.makeText(this, "Failed to save avatar photo", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void applyPersonalizationTheme() {
-        SharedPreferences prefs = getSharedPreferences("personalization_prefs", MODE_PRIVATE);
-
-        int darkMode = prefs.getInt("dark_mode", AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM);
-        boolean isAmoled = prefs.getBoolean("amoled_mode", false);
-        boolean isEink = prefs.getBoolean("eink_mode", false);
-        String hexColor = prefs.getString("color_hex", "#FFE082");
-
-        boolean isDarkSystem = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        boolean isDark = darkMode == AppCompatDelegate.MODE_NIGHT_YES || (darkMode == AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM && isDarkSystem);
-
-        int bgColor;
-        int cardColor;
-        int textColor;
-        int subtextColor;
-
-        if (isEink) {
-            bgColor = Color.WHITE;
-            cardColor = Color.parseColor("#E0E0E0");
-            textColor = Color.BLACK;
-            subtextColor = Color.DKGRAY;
-        } else if (isAmoled && isDark) {
-            bgColor = Color.BLACK; // Pure Pitch Black
-            cardColor = Color.parseColor("#121212");
-            textColor = Color.WHITE;
-            subtextColor = Color.parseColor("#B0B0B0");
-        } else if (isDark) {
-            bgColor = Color.parseColor("#121212"); // Dark Charcoal
-            cardColor = Color.parseColor("#1E1E24");
-            textColor = Color.WHITE;
-            subtextColor = Color.parseColor("#A0A0A0");
-        } else {
-            bgColor = Color.parseColor("#FAFAFC"); // Light
-            cardColor = Color.parseColor(hexColor);
-            textColor = Color.parseColor("#121212");
-            subtextColor = Color.parseColor("#555555");
-        }
-
-        View rootView = findViewById(R.id.root_layout);
-        View scrollView = findViewById(R.id.scroll_view);
-        if (rootView != null) rootView.setBackgroundColor(bgColor);
-        if (scrollView != null) scrollView.setBackgroundColor(bgColor);
-
-        TextView title = findViewById(R.id.settings_title);
-        TextView sectionHeader = findViewById(R.id.account_section_header);
-        if (title != null) title.setTextColor(textColor);
-        if (sectionHeader != null) sectionHeader.setTextColor(subtextColor);
-
-        if (usernameTextView != null) usernameTextView.setTextColor(textColor);
-        if (emailTextView != null) emailTextView.setTextColor(subtextColor);
-
-        // Edit Profile Button & Logout Button Text Colors for Dark Mode visibility
-        Button editProfileBtn = findViewById(R.id.editProfile_button);
-        Button logoutBtn = findViewById(R.id.logout_button);
-        if (editProfileBtn != null) editProfileBtn.setTextColor(textColor);
-        if (logoutBtn != null) logoutBtn.setTextColor(textColor);
-
-        // Apply Option Card Colors
-        int[] cardIds = {
-            R.id.option_personalization,
-            R.id.option_location,
-            R.id.option_notifications,
-            R.id.option_privacy,
-            R.id.option_help
-        };
-
-        for (int id : cardIds) {
-            MaterialCardView card = findViewById(id);
-            if (card != null) card.setCardBackgroundColor(cardColor);
-        }
-
-        // Option Text Colors
-        int[] titleIds = {
-            R.id.title_personalization, R.id.title_location,
-            R.id.title_notifications, R.id.title_privacy, R.id.title_help
-        };
-        for (int id : titleIds) {
-            TextView tv = findViewById(id);
-            if (tv != null) tv.setTextColor(textColor);
-        }
-
-        int[] subIds = {
-            R.id.sub_personalization, R.id.sub_location,
-            R.id.sub_notifications, R.id.sub_privacy, R.id.sub_help
-        };
-        for (int id : subIds) {
-            TextView tv = findViewById(id);
-            if (tv != null) tv.setTextColor(subtextColor);
         }
     }
 
@@ -309,18 +242,34 @@ public class SettingsActivity extends AppCompatActivity {
                 usernameTextView.setText(displayName);
             }
 
-            // Fetch latest user details from Cloud Firestore
+            // Fetch latest user details and Base64 Avatar String from Cloud Firestore across all devices!
             if (firestoreHelper != null) {
                 firestoreHelper.getUserFromFirestore(currentUser.getUid(), documentSnapshot -> {
                     if (documentSnapshot.exists()) {
                         String firestoreName = documentSnapshot.getString("user_name");
                         String firestoreEmail = documentSnapshot.getString("email");
+                        String firestoreAvatar = documentSnapshot.getString("avatar_url");
 
                         if (usernameTextView != null && !TextUtils.isEmpty(firestoreName)) {
                             usernameTextView.setText(firestoreName);
                         }
                         if (emailTextView != null && !TextUtils.isEmpty(firestoreEmail)) {
                             emailTextView.setText(firestoreEmail);
+                        }
+                        if (!TextUtils.isEmpty(firestoreAvatar) && avatarImageView != null) {
+                            if (firestoreAvatar.startsWith("data:image/")) {
+                                try {
+                                    byte[] decodedBytes = Base64.decode(firestoreAvatar.substring(firestoreAvatar.indexOf(",") + 1), Base64.DEFAULT);
+                                    Glide.with(this).load(decodedBytes).circleCrop().into(avatarImageView);
+                                } catch (Exception e) {
+                                    Log.e(TAG, "Error decoding Base64 avatar", e);
+                                }
+                            } else {
+                                File avatarFile = new File(firestoreAvatar);
+                                if (avatarFile.exists()) {
+                                    Glide.with(this).load(avatarFile).circleCrop().into(avatarImageView);
+                                }
+                            }
                         }
                     }
                 });

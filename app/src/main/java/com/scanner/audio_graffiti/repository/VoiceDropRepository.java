@@ -3,6 +3,9 @@ package com.scanner.audio_graffiti.repository;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Log;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
+import com.scanner.audio_graffiti.firebase.FirestoreHelper;
 import com.scanner.audio_graffiti.ui.VoiceCommentsSheet.CommentItem;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -13,7 +16,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Repository to persist voice drop likes, reactions, voice comments, and gamified expiration timers in SharedPreferences across app sessions.
+ * Repository to persist voice drop likes, reactions, voice comments, and gamified expiration timers in SharedPreferences & Cloud Firestore across app sessions and devices.
  * Default lifespan: 24 Hours. Adds +4 Hours for every 10 Likes.
  */
 public class VoiceDropRepository {
@@ -49,6 +52,13 @@ public class VoiceDropRepository {
         if (context != null) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit().putInt(KEY_LIKES_PREFIX + dropId, validLikes).apply();
+        }
+
+        // Sync Likes Count to Cloud Firestore 'voice_likes' collection!
+        try {
+            new FirestoreHelper().updateDropLikesInFirestore(dropId, validLikes);
+        } catch (Exception e) {
+            Log.e(TAG, "Error syncing likes to Cloud Firestore", e);
         }
     }
 
@@ -111,6 +121,22 @@ public class VoiceDropRepository {
             } catch (Exception e) {
                 Log.e(TAG, "Error serializing comments JSON", e);
             }
+        }
+
+        // Save Voice Reply to Cloud Firestore for Cross-Device & PC Sync!
+        try {
+            FirebaseUser currentUser = FirebaseAuth.getInstance().getCurrentUser();
+            String authorEmail = currentUser != null ? currentUser.getEmail() : "student@ucf.edu";
+            new FirestoreHelper().saveVoiceReplyToFirestore(
+                    dropId,
+                    comment.author,
+                    authorEmail,
+                    comment.duration,
+                    comment.replyToUser,
+                    comment.audioFilePath
+            );
+        } catch (Exception e) {
+            Log.e(TAG, "Error saving reply to Cloud Firestore", e);
         }
     }
 

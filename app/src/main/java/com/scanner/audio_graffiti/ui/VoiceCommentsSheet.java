@@ -20,6 +20,9 @@ import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.card.MaterialCardView;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
+import com.google.firebase.firestore.DocumentSnapshot;
+import com.google.firebase.firestore.ListenerRegistration;
+import com.scanner.audio_graffiti.CampusMapActivity;
 import com.scanner.audio_graffiti.R;
 import com.scanner.audio_graffiti.firebase.FirestoreHelper;
 import com.scanner.audio_graffiti.notification.NotificationHelper;
@@ -32,7 +35,7 @@ import java.util.List;
 
 /**
  * Bottom Sheet for Voice Responses, Threaded Replies, and Heart Reactions (campus_comments_sheet.xml).
- * Loads real comment data dynamically from VoiceDropRepository with real MediaPlayer audio playback and dynamic relative time-ago calculations.
+ * Loads real comment data dynamically from VoiceDropRepository & Cloud Firestore with real MediaPlayer audio playback and dynamic relative time-ago calculations.
  */
 public class VoiceCommentsSheet extends BottomSheetDialog {
 
@@ -52,6 +55,8 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
     private final List<CommentItem> commentList = new ArrayList<>();
     private CommentsAdapter adapter;
     private final OnRecordReplyListener recordReplyListener;
+    private ListenerRegistration repliesRealtimeRegistration;
+    private ListenerRegistration likesRealtimeRegistration;
 
     public interface OnRecordReplyListener {
         void onRecordReply(String replyToUsername);
@@ -83,7 +88,7 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
         if (memoAuthorLocation != null) memoAuthorLocation.setText(authorLocation);
         if (textLikesCount != null) textLikesCount.setText(likesCount + " Likes");
 
-        // Heart Reaction Click -> Increment/Decrement Likes & Save to Repository & Send Live Notification
+        // Heart Reaction Click -> Increment/Decrement Likes & Save to Repository & Cloud Firestore & Send Live Notification
         if (btnLikeMemo != null) {
             btnLikeMemo.setOnClickListener(v -> {
                 isLiked = !isLiked;
@@ -142,7 +147,67 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
             commentsRecyclerView.setAdapter(adapter);
         }
 
-        setOnDismissListener(dialog -> releaseCommentPlayer());
+        // Listen to Cloud Firestore real-time voice replies and likes for cross-device sync!
+        listenToCloudVoiceReplies();
+        listenToCloudLikes();
+
+        setOnDismissListener(dialog -> {
+            if (repliesRealtimeRegistration != null) {
+                repliesRealtimeRegistration.remove();
+                repliesRealtimeRegistration = null;
+            }
+            if (likesRealtimeRegistration != null) {
+                likesRealtimeRegistration.remove();
+                likesRealtimeRegistration = null;
+            }
+            releaseCommentPlayer();
+        });
+    }
+
+    private void listenToCloudVoiceReplies() {
+        repliesRealtimeRegistration = new FirestoreHelper().listenToVoiceRepliesRealtime(dropId, (querySnapshot, error) -> {
+            if (error != null || querySnapshot == null) return;
+
+            if (!querySnapshot.isEmpty()) {
+                commentList.clear();
+                for (DocumentSnapshot doc : querySnapshot.getDocuments()) {
+                    String author = doc.getString("author_name");
+                    Long createdTimeMs = doc.getLong("created_time_ms");
+                    String duration = doc.getString("duration");
+                    String replyToUser = doc.getString("reply_to_user");
+                    String audioFilePath = doc.getString("audio_file_path");
+
+                    CommentItem item = new CommentItem(
+                            author != null ? author : "Student",
+                            createdTimeMs != null ? createdTimeMs : System.currentTimeMillis(),
+                            duration != null ? duration : "0:15",
+                            replyToUser,
+                            0,
+                            audioFilePath
+                    );
+                    commentList.add(item);
+                }
+
+                updateCommentsCount();
+                if (adapter != null) {
+                    adapter.notifyDataSetChanged();
+                }
+            }
+        });
+    }
+
+    private void listenToCloudLikes() {
+        likesRealtimeRegistration = new FirestoreHelper().listenToDropLikesRealtime(dropId, (documentSnapshot, error) -> {
+            if (error != null || documentSnapshot == null || !documentSnapshot.exists()) return;
+
+            Long cloudLikes = documentSnapshot.getLong("likes_count");
+            if (cloudLikes != null) {
+                likesCount = cloudLikes.intValue();
+                if (textLikesCount != null) {
+                    textLikesCount.setText(likesCount + " Likes");
+                }
+            }
+        });
     }
 
     private static void releaseCommentPlayer() {
@@ -292,7 +357,7 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
                 }
             });
 
-            // Real MediaPlayer Audio Playback for Voice Comments!
+            // Real MediaPlayer Audio Playback for Voice Comments with Cloud Base64 Audio Decoding!
             holder.playBtn.setOnClickListener(v -> {
                 if (activeCommentPlayer != null && activeCommentPlayer.isPlaying()) {
                     activeCommentPlayer.pause();
@@ -302,12 +367,23 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
                     try {
                         releaseCommentPlayer();
                         activeCommentPlayer = new MediaPlayer();
-                        if (!TextUtils.isEmpty(item.audioFilePath) && new File(item.audioFilePath).exists()) {
-                            activeCommentPlayer.setDataSource(item.audioFilePath);
+
+                        File playFile = null;
+                        if (!TextUtils.isEmpty(item.audioFilePath)) {
+                            if (item.audioFilePath.startsWith("data:audio/") || item.audioFilePath.length() > 500) {
+                                playFile = CampusMapActivity.base64AudioToFile(v.getContext(), item.audioFilePath);
+                            } else {
+                                playFile = new File(item.audioFilePath);
+                            }
+                        }
+
+                        if (playFile != null && playFile.exists()) {
+                            activeCommentPlayer.setDataSource(playFile.getAbsolutePath());
                         } else {
                             Toast.makeText(v.getContext(), "Playing sample voice response from " + safeAuthor, Toast.LENGTH_SHORT).show();
                             return;
                         }
+
                         activeCommentPlayer.prepare();
                         activeCommentPlayer.setOnCompletionListener(mp -> {
                             holder.playBtn.setText("▶ " + item.duration);

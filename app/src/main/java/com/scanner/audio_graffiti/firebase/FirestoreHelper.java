@@ -151,6 +151,49 @@ public class FirestoreHelper {
                 .addSnapshotListener(listener);
     }
 
+    // Save Voice Reply / Comment to Cloud Firestore 'voice_replies' collection
+    public void saveVoiceReplyToFirestore(String parentDropId, String authorName, String authorEmail, String duration, String replyToUser, String audioFilePath) {
+        Map<String, Object> replyData = new HashMap<>();
+        replyData.put("parent_drop_id", parentDropId);
+        replyData.put("author_name", authorName);
+        replyData.put("author_email", authorEmail != null ? authorEmail : "student@ucf.edu");
+        replyData.put("duration", duration);
+        replyData.put("reply_to_user", replyToUser);
+        replyData.put("audio_file_path", audioFilePath != null ? audioFilePath : "");
+        replyData.put("created_time_ms", System.currentTimeMillis());
+
+        firestore.collection("voice_replies")
+                .add(replyData)
+                .addOnFailureListener(e -> Log.e(TAG, "saveVoiceReplyToFirestore error: " + e.getMessage()));
+    }
+
+    // Real-Time Firebase Listener for voice replies on a specific voice drop pin
+    public ListenerRegistration listenToVoiceRepliesRealtime(String parentDropId, EventListener<QuerySnapshot> listener) {
+        return firestore.collection("voice_replies")
+                .whereEqualTo("parent_drop_id", parentDropId)
+                .addSnapshotListener(listener);
+    }
+
+    // Save or Update Likes in Cloud Firestore 'voice_likes' collection
+    public void updateDropLikesInFirestore(String dropId, int likesCount) {
+        if (dropId == null || dropId.isEmpty()) return;
+        Map<String, Object> likesData = new HashMap<>();
+        likesData.put("drop_id", dropId);
+        likesData.put("likes_count", Math.max(0, likesCount));
+
+        firestore.collection("voice_likes")
+                .document(dropId)
+                .set(likesData)
+                .addOnFailureListener(e -> Log.e(TAG, "updateDropLikesInFirestore error: " + e.getMessage()));
+    }
+
+    // Real-Time Firebase Listener for likes on a specific voice drop pin
+    public ListenerRegistration listenToDropLikesRealtime(String dropId, EventListener<DocumentSnapshot> listener) {
+        return firestore.collection("voice_likes")
+                .document(dropId)
+                .addSnapshotListener(listener);
+    }
+
     // Save User/Pin Report to Firestore 'reports' collection
     public void saveReportToFirestore(String reporterUid, String reportedUser, String postId, String reason, String details) {
         Map<String, Object> reportData = new HashMap<>();

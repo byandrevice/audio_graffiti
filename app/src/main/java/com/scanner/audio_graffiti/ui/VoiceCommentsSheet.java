@@ -88,7 +88,21 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
         if (memoAuthorLocation != null) memoAuthorLocation.setText(authorLocation);
         if (textLikesCount != null) textLikesCount.setText(likesCount + " Likes");
 
-        // Heart Reaction Click -> Increment/Decrement Likes & Save to Repository & Cloud Firestore & Send Live Notification
+        // Check if logged-in user is the owner of this voice drop pin
+        FirebaseUser currentUser = FirebaseAuth.getInstance().getCurrentUser();
+        boolean isMyDrop = false;
+        if (currentUser != null && title != null) {
+            String myEmail = currentUser.getEmail();
+            String myName = currentUser.getDisplayName();
+            if ((myEmail != null && !myEmail.isEmpty() && title.contains(myEmail)) ||
+                (myName != null && !myName.isEmpty() && title.contains(myName))) {
+                isMyDrop = true;
+            }
+        }
+
+        final boolean finalIsMyDrop = isMyDrop;
+
+        // Heart Reaction Click -> Increment/Decrement Likes & Save to Repository & Cloud Firestore
         if (btnLikeMemo != null) {
             btnLikeMemo.setOnClickListener(v -> {
                 isLiked = !isLiked;
@@ -99,7 +113,8 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
                     textLikesCount.setText(likesCount + " Likes");
                 }
 
-                if (isLiked) {
+                // Send live system notification ONLY if liking your own drop
+                if (isLiked && finalIsMyDrop) {
                     NotificationHelper.sendLiveNotification(
                             context,
                             "❤️ Voice Drop Liked!",
@@ -147,7 +162,7 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
             commentsRecyclerView.setAdapter(adapter);
         }
 
-        // Listen to Cloud Firestore real-time voice replies and likes for cross-device sync!
+        // Listen to Cloud Firestore real-time voice replies and likes for cross-device & reset sync!
         listenToCloudVoiceReplies();
         listenToCloudLikes();
 
@@ -172,13 +187,18 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
                 commentList.clear();
                 for (DocumentSnapshot doc : querySnapshot.getDocuments()) {
                     String author = doc.getString("author_name");
+                    String authorEmail = doc.getString("author_email");
                     Long createdTimeMs = doc.getLong("created_time_ms");
                     String duration = doc.getString("duration");
                     String replyToUser = doc.getString("reply_to_user");
                     String audioFilePath = doc.getString("audio_file_path");
 
+                    String fullAuthor = (!TextUtils.isEmpty(authorEmail) && author != null && !author.contains("("))
+                            ? author + " (" + authorEmail + ")"
+                            : (author != null ? author : "Student");
+
                     CommentItem item = new CommentItem(
-                            author != null ? author : "Student",
+                            fullAuthor,
                             createdTimeMs != null ? createdTimeMs : System.currentTimeMillis(),
                             duration != null ? duration : "0:15",
                             replyToUser,
@@ -203,6 +223,7 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
             Long cloudLikes = documentSnapshot.getLong("likes_count");
             if (cloudLikes != null) {
                 likesCount = cloudLikes.intValue();
+                VoiceDropRepository.setLikes(getContext(), dropId, likesCount);
                 if (textLikesCount != null) {
                     textLikesCount.setText(likesCount + " Likes");
                 }

@@ -144,6 +144,22 @@
             app:drawableTint="#D32F2F" />
 
         <TextView
+            android:id="@+id/btn_delete_drop"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="14dp"
+            android:layout_toEndOf="@+id/btn_report_drop"
+            android:layout_centerVertical="true"
+            android:drawablePadding="6dp"
+            android:text="Delete My Drop"
+            android:textColor="#D32F2F"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:visibility="gone"
+            app:drawableStartCompat="@android:drawable/ic_menu_close_clear_cancel"
+            app:drawableTint="#D32F2F" />
+
+        <TextView
             android:id="@+id/campus_sheet_close"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

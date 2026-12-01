@@ -17,6 +17,8 @@ import com.scanner.audio_graffiti.ui.ThemeUtils;
  */
 public class SettingHelpActivity extends AppCompatActivity {
 
+    private int versionClickCount = 0;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -48,10 +50,21 @@ public class SettingHelpActivity extends AppCompatActivity {
             cardReportBug.setOnClickListener(v -> showReportBugDialog());
         }
 
-        // Version Info Card
+        // Version Info Card (7 clicks unlocks Developer Simulation Controls)
         View cardVersionInfo = findViewById(R.id.card_version_info);
         if (cardVersionInfo != null) {
-            cardVersionInfo.setOnClickListener(v -> showVersionDialog());
+            cardVersionInfo.setOnClickListener(v -> {
+                versionClickCount++;
+                if (versionClickCount == 7) {
+                    getSharedPreferences("AudioGraffitiPrefs", MODE_PRIVATE)
+                            .edit().putBoolean("dev_mode_unlocked", true).apply();
+                    Toast.makeText(this, "🛠️ Developer Simulation Controls Unlocked!", Toast.LENGTH_LONG).show();
+                    versionClickCount = 0;
+                } else if (versionClickCount > 3 && versionClickCount < 7) {
+                    Toast.makeText(this, "Tap " + (7 - versionClickCount) + " more times for developer mode", Toast.LENGTH_SHORT).show();
+                }
+                showVersionDialog();
+            });
         }
     }
 

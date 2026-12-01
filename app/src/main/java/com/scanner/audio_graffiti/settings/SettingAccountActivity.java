@@ -346,6 +346,8 @@ public class SettingAccountActivity extends AppCompatActivity {
     }
 
     private void handleLogout() {
+        getSharedPreferences("AudioGraffitiPrefs", MODE_PRIVATE)
+                .edit().putBoolean("dev_mode_unlocked", false).apply();
         mAuth.signOut();
         Toast.makeText(this, "Logged out", Toast.LENGTH_SHORT).show();
         Intent intent = new Intent(SettingAccountActivity.this, LoginActivity.class);

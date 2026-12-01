@@ -10,6 +10,9 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -19,6 +22,7 @@ import android.media.MediaPlayer;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
@@ -35,6 +39,7 @@ import androidx.core.graphics.drawable.DrawableCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.bumptech.glide.Glide;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
@@ -69,6 +74,7 @@ import org.maplibre.android.maps.Style;
 
 import java.io.File;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -128,6 +134,9 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     private final Map<String, Marker> buildingMarkerObjects = new HashMap<>();
     private final Map<String, LatLng> ucfBuildingCoordinatesMap = new HashMap<>();
 
+    private LocationManager locationManager;
+    private LocationListener locationListener;
+
     // Combined Microphone & Location Permission Launcher
     private final ActivityResultLauncher<String[]> appPermissionsLauncher = registerForActivityResult(
             new ActivityResultContracts.RequestMultiplePermissions(), result -> {
@@ -136,8 +145,10 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
 
                 if (Boolean.TRUE.equals(micGranted) && Boolean.TRUE.equals(locationGranted)) {
                     Toast.makeText(this, "Microphone and Location permissions enabled!", Toast.LENGTH_SHORT).show();
+                    startGpsUpdates();
                 } else if (Boolean.TRUE.equals(locationGranted)) {
                     Toast.makeText(this, "Location permission enabled.", Toast.LENGTH_SHORT).show();
+                    startGpsUpdates();
                 }
             });
 
@@ -156,19 +167,28 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         mAuth = FirebaseAuth.getInstance();
         firestoreHelper = new FirestoreHelper();
 
+        getWindow().setFlags(
+                WindowManager.LayoutParams.FLAG_FULLSCREEN,
+                WindowManager.LayoutParams.FLAG_FULLSCREEN
+        );
+
         View root = findViewById(R.id.main);
-        int gutter = getResources().getDimensionPixelSize(R.dimen.campus_gutter);
-        ViewCompat.setOnApplyWindowInsetsListener(root, (view, windowInsets) -> {
-            Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
-            view.setPadding(gutter + bars.left, bars.top, gutter + bars.right, bars.bottom);
-            return windowInsets;
-        });
-        ViewCompat.requestApplyInsets(root);
+        if (root != null) {
+            root.setPadding(0, 0, 0, 0);
+        }
+
+        // Immersive Full Screen Mode
+        WindowInsetsControllerCompat windowInsetsController = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (windowInsetsController != null) {
+            windowInsetsController.hide(WindowInsetsCompat.Type.systemBars());
+            windowInsetsController.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        }
 
         // Prompt user for Microphone and Location permissions
         checkAndRequestAppPermissions();
         loadUserAvatarHeader();
         initBuildingSearchMap();
+        setupRealGpsLocationTracking();
 
         // Initialize MapLibre MapView
         mapView = findViewById(R.id.maplibre_view);
@@ -597,6 +617,10 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         mapLibreMap.getUiSettings().setRotateGesturesEnabled(true);
         mapLibreMap.getUiSettings().setTiltGesturesEnabled(true);
 
+        // Hide MapLibre Logo and Attribution
+        mapLibreMap.getUiSettings().setLogoEnabled(false);
+        mapLibreMap.getUiSettings().setAttributionEnabled(false);
+
         // Load Free Vector Street Map Style (CARTO Voyager / OpenStreetMap)
         String mapStyleUrl = "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json";
 
@@ -663,7 +687,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                 if (isDevSimMode) {
                     currentSimulatedTarget = latLng;
                     mapLibreMap.animateCamera(CameraUpdateFactory.newLatLng(latLng));
-                    Toast.makeText(this, "Simulated position: " + String.format(java.util.Locale.US, "%.4f, %.4f", latLng.getLatitude(), latLng.getLongitude()), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Simulated position: " + String.format(Locale.US, "%.4f, %.4f", latLng.getLatitude(), latLng.getLongitude()), Toast.LENGTH_SHORT).show();
                 }
                 return true;
             });
@@ -838,6 +862,48 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         }
     }
 
+    private void setupRealGpsLocationTracking() {
+        locationManager = (LocationManager) getSystemService(LOCATION_SERVICE);
+        locationListener = location -> {
+            if (location != null && !isDevSimMode) {
+                currentSimulatedTarget = new LatLng(location.getLatitude(), location.getLongitude());
+                Log.d(TAG, "Real GPS Location updated: " + location.getLatitude() + ", " + location.getLongitude());
+            }
+        };
+
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+            startGpsUpdates();
+        }
+    }
+
+    private void startGpsUpdates() {
+        if (locationManager != null && locationListener != null) {
+            try {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                    locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000, 1.0f, locationListener);
+                    locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000, 1.0f, locationListener);
+                    Location lastKnown = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+                    if (lastKnown == null) {
+                        lastKnown = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
+                    }
+                    if (lastKnown != null && !isDevSimMode) {
+                        currentSimulatedTarget = new LatLng(lastKnown.getLatitude(), lastKnown.getLongitude());
+                    }
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "Error starting GPS updates", e);
+            }
+        }
+    }
+
+    private void stopGpsUpdates() {
+        if (locationManager != null && locationListener != null) {
+            try {
+                locationManager.removeUpdates(locationListener);
+            } catch (Exception ignored) {}
+        }
+    }
+
     private void startRecording(String replyToUsername, String parentDropId) {
         if (isFinishing() || (recorderSheet != null && recorderSheet.isShowing())) return;
 
@@ -858,7 +924,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                     ? currentUser.getEmail()
                     : "gia@ucf.edu";
 
-            String durationStr = String.format(java.util.Locale.US, "%d:%02d", durationSeconds / 60, durationSeconds % 60);
+            String durationStr = String.format(Locale.US, "%d:%02d", durationSeconds / 60, durationSeconds % 60);
 
             if (parentDropId != null && !parentDropId.isEmpty()) {
                 // Save Voice Reply with Real Current Timestamp
@@ -904,6 +970,8 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                             filePath != null ? filePath : "",
                             (int) durationSeconds,
                             isAnon,
+                            authorName,
+                            authorEmail,
                             "ACTIVE",
                             String.valueOf(System.currentTimeMillis() + 86400000L),
                             String.valueOf(System.currentTimeMillis())
@@ -987,7 +1055,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
 
         if (pinLatLng != null && currentSimulatedTarget != null) {
             float[] results = new float[1];
-            android.location.Location.distanceBetween(
+            Location.distanceBetween(
                     currentSimulatedTarget.getLatitude(), currentSimulatedTarget.getLongitude(),
                     pinLatLng.getLatitude(), pinLatLng.getLongitude(),
                     results
@@ -1082,6 +1150,42 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
             });
         }
 
+        // Delete My Drop Button -> Visible only if current user is the owner of this voice drop
+        FirebaseUser currentUser = mAuth.getCurrentUser();
+        boolean isMyDrop = false;
+        if (currentUser != null && title != null) {
+            String userEmail = currentUser.getEmail();
+            String userName = currentUser.getDisplayName();
+            if ((userEmail != null && title.contains(userEmail)) || (userName != null && title.contains(userName))) {
+                isMyDrop = true;
+            }
+        }
+
+        TextView btnDelete = sheet.findViewById(R.id.btn_delete_drop);
+        if (btnDelete != null) {
+            if (isMyDrop) {
+                btnDelete.setVisibility(View.VISIBLE);
+                btnDelete.setOnClickListener(v -> {
+                    stopWaveformAnimation();
+                    releaseDropPlayer();
+                    sheet.dismiss();
+
+                    // Remove marker from MapLibre map
+                    if (mapLibreMap != null) {
+                        for (Marker marker : mapLibreMap.getMarkers()) {
+                            if (title.equals(marker.getTitle())) {
+                                mapLibreMap.removeMarker(marker);
+                                break;
+                            }
+                        }
+                    }
+                    Toast.makeText(CampusMapActivity.this, "🗑️ Your voice drop has been deleted.", Toast.LENGTH_SHORT).show();
+                });
+            } else {
+                btnDelete.setVisibility(View.GONE);
+            }
+        }
+
         // Close Button
         View closeBtn = sheet.findViewById(R.id.campus_sheet_close);
         if (closeBtn != null) {
@@ -1129,12 +1233,21 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         if (mapView != null) mapView.onResume();
         ThemeUtils.applyTheme(this);
         loadUserAvatarHeader();
+
+        // Show/hide dev simulation controls based on easter egg unlock status
+        SharedPreferences prefs = getSharedPreferences("AudioGraffitiPrefs", MODE_PRIVATE);
+        boolean devUnlocked = prefs.getBoolean("dev_mode_unlocked", false);
+        View btnDevSim = findViewById(R.id.btn_dev_sim);
+        if (btnDevSim != null) {
+            btnDevSim.setVisibility(devUnlocked ? View.VISIBLE : View.GONE);
+        }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         if (mapView != null) mapView.onPause();
+        stopGpsUpdates();
     }
 
     @Override
@@ -1183,6 +1296,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         }
         stopWaveformAnimation();
         releaseDropPlayer();
+        stopGpsUpdates();
         super.onDestroy();
     }
 }

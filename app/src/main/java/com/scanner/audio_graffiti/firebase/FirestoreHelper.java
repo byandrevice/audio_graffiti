@@ -106,6 +106,8 @@ public class FirestoreHelper {
         memoData.put("audio_file_url", memo.getAudioFileUrl());
         memoData.put("duration_seconds", memo.getDurationSeconds());
         memoData.put("status", memo.getStatus());
+        memoData.put("author_name", memo.getAuthorName());
+        memoData.put("author_email", memo.getAuthorEmail());
         memoData.put("create_at", memo.getCreateAt());
 
         firestore.collection("voice_memos")

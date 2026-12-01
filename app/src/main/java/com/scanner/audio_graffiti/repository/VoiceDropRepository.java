@@ -120,7 +120,8 @@ public class VoiceDropRepository {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         long time = prefs.getLong(KEY_CREATED_PREFIX + dropId, 0L);
         if (time == 0L) {
-            time = System.currentTimeMillis();
+            // Initialize sample/yesterday pins to 14 hours ago so they actively count down (~10h left)
+            time = System.currentTimeMillis() - (14 * 3600000L);
             prefs.edit().putLong(KEY_CREATED_PREFIX + dropId, time).apply();
         }
         return time;

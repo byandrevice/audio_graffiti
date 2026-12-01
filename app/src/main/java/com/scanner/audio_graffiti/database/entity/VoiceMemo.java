@@ -43,6 +43,12 @@ public class VoiceMemo {
     @ColumnInfo(name = "is_anonymous")
     private boolean isAnonymous;
 
+    @ColumnInfo(name = "author_name")
+    private String authorName;
+
+    @ColumnInfo(name = "author_email")
+    private String authorEmail;
+
     @ColumnInfo(name = "status")
     private String status;
 
@@ -54,6 +60,7 @@ public class VoiceMemo {
 
     public VoiceMemo(int userId, double latitude, double longitude, String locationName,
                      String audioFileUrl, int durationSeconds, boolean isAnonymous,
+                     String authorName, String authorEmail,
                      String status, String expiresAt, String createAt) {
         this.userId = userId;
         this.latitude = latitude;
@@ -62,6 +69,8 @@ public class VoiceMemo {
         this.audioFileUrl = audioFileUrl;
         this.durationSeconds = durationSeconds;
         this.isAnonymous = isAnonymous;
+        this.authorName = authorName;
+        this.authorEmail = authorEmail;
         this.status = status;
         this.expiresAt = expiresAt;
         this.createAt = createAt;
@@ -90,6 +99,12 @@ public class VoiceMemo {
 
     public boolean isAnonymous() { return isAnonymous; }
     public void setAnonymous(boolean anonymous) { isAnonymous = anonymous; }
+
+    public String getAuthorName() { return authorName; }
+    public void setAuthorName(String authorName) { this.authorName = authorName; }
+
+    public String getAuthorEmail() { return authorEmail; }
+    public void setAuthorEmail(String authorEmail) { this.authorEmail = authorEmail; }
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }

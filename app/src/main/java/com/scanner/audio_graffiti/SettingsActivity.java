@@ -130,6 +130,8 @@ public class SettingsActivity extends AppCompatActivity {
         View logoutButton = findViewById(R.id.logout_button);
         if (logoutButton != null) {
             logoutButton.setOnClickListener(v -> {
+                getSharedPreferences("AudioGraffitiPrefs", MODE_PRIVATE)
+                        .edit().putBoolean("dev_mode_unlocked", false).apply();
                 mAuth.signOut();
                 Toast.makeText(SettingsActivity.this, "Logged out", Toast.LENGTH_SHORT).show();
                 Intent intent = new Intent(SettingsActivity.this, LoginActivity.class);

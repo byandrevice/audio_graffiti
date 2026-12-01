@@ -246,6 +246,174 @@ public class CloudAudioPublishingTest {
         }
     }
 
+    /** Task 07/08: local Firestore only; no live posts, accounts or reply writes. */
+    @Test public void mapSnapshotResumeAndColdLaunchKeepExactPins() throws Exception {
+        new RotationStateTest().grantPermissions();
+        FirebaseApp app = app(false);
+        FirebaseFirestore db = database(app, false);
+        FirestoreHelper helper = new FirestoreHelper(db);
+        String prefix = "map-check-" + UUID.randomUUID();
+        DocumentReference first = db.collection("voice_memos").document(prefix + "-a");
+        DocumentReference second = db.collection("voice_memos").document(prefix + "-b");
+        java.util.HashMap<String, Object> data = new java.util.HashMap<>();
+        data.put("owner_uid", "map-test-owner");
+        data.put("latitude", 28.60244); data.put("longitude", -81.20012);
+        data.put("author_name", "Same map label"); data.put("author_email", "map@example.invalid");
+        Application application = (Application) context().getApplicationContext();
+        AtomicReference<CampusMapActivity> activity = new AtomicReference<>();
+        Application.ActivityLifecycleCallbacks callbacks = new Application.ActivityLifecycleCallbacks() {
+            public void onActivityPostCreated(Activity a, Bundle b) {
+                if (a instanceof CampusMapActivity) {
+                    activity.set((CampusMapActivity) a); field(a, "firestoreHelper", helper);
+                }
+            }
+            public void onActivityCreated(Activity a, Bundle b) { }
+            public void onActivityStarted(Activity a) { }
+            public void onActivityResumed(Activity a) { }
+            public void onActivityPaused(Activity a) { }
+            public void onActivityStopped(Activity a) { }
+            public void onActivitySaveInstanceState(Activity a, Bundle b) { }
+            public void onActivityDestroyed(Activity a) { }
+        };
+        application.registerActivityLifecycleCallbacks(callbacks);
+        try {
+            await(first.set(data)); await(second.set(data));
+            try (ActivityScenario<CampusMapActivity> scenario = ActivityScenario.launch(CampusMapActivity.class)) {
+                until("Both same-label pins must appear", () -> {
+                    Map<?, ?> pins = (Map<?, ?>) field(activity.get(), "voicePins");
+                    return pins.containsKey(first.getId()) && pins.containsKey(second.getId());
+                });
+                AtomicReference<Object> marker = new AtomicReference<>();
+                scenario.onActivity(a -> marker.set(field(((Map<?, ?>) field(a, "voicePins")).get(second.getId()), "marker")));
+                await(second.update("latitude", 28.603));
+                until("Modified pin must reuse its marker", () -> {
+                    Object pin = ((Map<?, ?>) field(activity.get(), "voicePins")).get(second.getId());
+                    return field(pin, "marker") == marker.get()
+                            && ((org.maplibre.android.annotations.Marker) field(pin, "marker")).getPosition().getLatitude() == 28.603;
+                });
+                scenario.onActivity(a -> {
+                    call(a, "stopGpsUpdates");
+                    android.location.Location fix = new android.location.Location("gps");
+                    fix.setLatitude(28.60244); fix.setLongitude(-81.20012); fix.setAccuracy(5);
+                    fix.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
+                    Object map = field(a, "mapLibreMap");
+                    field(a, "mapLibreMap", null); // A GPS fix may arrive before map initialization.
+                    try { call(a, "acceptPhysicalLocation", fix); }
+                    finally { field(a, "mapLibreMap", map); }
+                    org.maplibre.android.geometry.LatLng actual = (org.maplibre.android.geometry.LatLng) field(a, "currentSimulatedTarget");
+                    assertEquals(fix.getLatitude(), actual.getLatitude(), 0.000001);
+                    assertEquals(fix.getLongitude(), actual.getLongitude(), 0.000001);
+                    Object pin = ((Map<?, ?>) field(a, "voicePins")).get(second.getId());
+                    assertFalse("The updated pin is over 50m away", pinAccess(a, pin));
+                    fix.setLatitude(28.603);
+                    fix.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
+                    call(a, "acceptPhysicalLocation", fix);
+                    assertTrue("Fresh nearby position unlocks", pinAccess(a, pin));
+                    Object position = field(a, "currentSimulatedTarget");
+                    call(a, "moveCameraTo", new org.maplibre.android.geometry.LatLng(28.608, -81.192), "Stadium");
+                    assertEquals("Landmark navigation must not move the physical posting position", position, field(a, "currentSimulatedTarget"));
+                    field(a, "lastPhysicalLocation", null);
+                    assertNotNull("Missing fix must explain why posting/unlocking is unavailable", locationProblem(a));
+                    call(a, "acceptPhysicalLocation", fix);
+                });
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED);
+                main(() -> assertFalse((Boolean) field(activity.get(), "gpsUpdatesStarted")));
+                await(first.delete());
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED);
+                until("Deleted-while-away pin must disappear, remaining pin must survive", () -> {
+                    Map<?, ?> pins = (Map<?, ?>) field(activity.get(), "voicePins");
+                    return !pins.containsKey(first.getId()) && pins.containsKey(second.getId());
+                });
+                scenario.onActivity(a -> assertTrue("GPS must restart after returning", (Boolean) field(a, "gpsUpdatesStarted")));
+                scenario.recreate();
+                until("Rotation must restore saved server pins and location marker", () -> ((Map<?, ?>) field(activity.get(), "voicePins")).containsKey(second.getId())
+                        && field(activity.get(), "userLocationMarker") != null);
+            }
+            try (ActivityScenario<CampusMapActivity> scenario = ActivityScenario.launch(CampusMapActivity.class)) {
+                until("A fresh map must reload the saved post", () -> {
+                    Map<?, ?> pins = (Map<?, ?>) field(activity.get(), "voicePins");
+                    return pins.containsKey(second.getId()) && !pins.containsKey(first.getId());
+                });
+                RotationStateTest.screenshot("task07-map-final");
+            }
+        } finally {
+            application.unregisterActivityLifecycleCallbacks(callbacks);
+            deleteFixture(first); deleteFixture(second); await(db.terminate()); app.delete();
+        }
+    }
+
+    private static boolean pinAccess(CampusMapActivity a, Object pin) {
+        try {
+            Method method = CampusMapActivity.class.getDeclaredMethod("requireDropLocation", org.maplibre.android.geometry.LatLng.class, boolean.class);
+            method.setAccessible(true);
+            return (Boolean) method.invoke(a, ((org.maplibre.android.annotations.Marker) field(pin, "marker")).getPosition(), false);
+        } catch (Exception e) { throw new AssertionError(e); }
+    }
+
+    private static String locationProblem(CampusMapActivity a) {
+        try {
+            Method method = CampusMapActivity.class.getDeclaredMethod("locationProblem");
+            method.setAccessible(true); return (String) method.invoke(a);
+        } catch (Exception e) { throw new AssertionError(e); }
+    }
+
+    /** Host revokes both location permissions before this test and restores them afterward. No writes. */
+    @Test public void deniedLocationExplainsLockedControlsAndSurvivesRelaunch() throws Exception {
+        assertEquals(android.content.pm.PackageManager.PERMISSION_DENIED,
+                androidx.core.content.ContextCompat.checkSelfPermission(context(), android.Manifest.permission.ACCESS_FINE_LOCATION));
+        assertEquals(android.content.pm.PackageManager.PERMISSION_DENIED,
+                androidx.core.content.ContextCompat.checkSelfPermission(context(), android.Manifest.permission.ACCESS_COARSE_LOCATION));
+        AtomicReference<CampusMapActivity> activity = new AtomicReference<>();
+        try (ActivityScenario<CampusMapActivity> scenario = ActivityScenario.launch(CampusMapActivity.class)) {
+            scenario.onActivity(activity::set);
+            CountDownLatch ready = new CountDownLatch(1);
+            scenario.onActivity(a -> ((MapView) a.findViewById(R.id.maplibre_view)).getMapAsync(m -> m.getStyle(style -> ready.countDown())));
+            assertTrue("Map must remain usable with denied location", ready.await(45, TimeUnit.SECONDS));
+            scenario.onActivity(a -> {
+                assertTrue(locationProblem(a).contains("Allow precise location"));
+                assertFalse("Denied permission must not start GPS", (Boolean) field(a, "gpsUpdatesStarted"));
+                a.findViewById(R.id.btn_my_location).performClick();
+                call(a, "addOrUpdateVoicePin", "denied-location-check", new org.maplibre.android.geometry.LatLng(28.60244, -81.20012),
+                        "Permission check", "Generated local marker", "Permission check", "permission@example.invalid", null, 2L, System.currentTimeMillis());
+                Object pin = ((Map<?, ?>) field(a, "voicePins")).get("denied-location-check");
+                call(a, "showDropCalloutSheet", pin);
+                View root = null;
+                for (View candidate : android.view.inspector.WindowInspector.getGlobalWindowViews()) {
+                    if (candidate.findViewById(R.id.campus_sheet_description) != null) root = candidate;
+                }
+                assertNotNull(root);
+                assertTrue(((TextView) root.findViewById(R.id.campus_sheet_description)).getText().toString().contains("Allow precise location"));
+                root.findViewById(R.id.btn_play_drop).performClick();
+                assertNull("Denied location must not start nearby audio", field(a, "dropPlayer"));
+                root.findViewById(R.id.btn_reply_drop).performClick();
+                assertNull("Denied location must not open a reply recorder", field(a, "recorderSheet"));
+            });
+        }
+        try (ActivityScenario<CampusMapActivity> scenario = ActivityScenario.launch(CampusMapActivity.class)) {
+            scenario.onActivity(a -> {
+                assertTrue(locationProblem(a).contains("Allow precise location"));
+                assertFalse((Boolean) field(a, "gpsUpdatesStarted"));
+            });
+        }
+    }
+
+    @Test public void locationFixRequiresFreshAccurateCoordinates() {
+        assertFalse(CampusMapActivity.isUsableLocation(null));
+        android.location.Location fix = new android.location.Location("gps");
+        fix.setLatitude(28.60244); fix.setLongitude(-81.20012);
+        fix.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
+        assertFalse("Unknown accuracy", CampusMapActivity.isUsableLocation(fix));
+        fix.setAccuracy(51); assertFalse("Imprecise", CampusMapActivity.isUsableLocation(fix));
+        fix.setAccuracy(5); assertTrue(CampusMapActivity.isUsableLocation(fix));
+        fix.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos() - 121_000_000_000L);
+        assertFalse("Stale", CampusMapActivity.isUsableLocation(fix));
+        fix.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos() + 10_000_000_000L);
+        assertFalse("Future timestamp", CampusMapActivity.isUsableLocation(fix));
+        fix.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
+        fix.setAccuracy(Float.NaN); assertFalse(CampusMapActivity.isUsableLocation(fix));
+        fix.setAccuracy(5); fix.setLatitude(Double.NaN); assertFalse(CampusMapActivity.isUsableLocation(fix));
+    }
+
     /** Explicit phases allow a genuinely separate installation to download after the publisher is stopped. */
     @Test public void liveCloudAudioPhase() throws Exception {
         Bundle args = InstrumentationRegistry.getArguments();

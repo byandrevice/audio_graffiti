@@ -22,6 +22,10 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import java.util.HashSet;
+import java.util.Set;
+import com.google.firebase.firestore.MetadataChanges;
 import android.Manifest;
 import android.content.pm.PackageManager;
 import android.media.MediaPlayer;
@@ -133,6 +137,13 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     private LocationManager locationManager;
     private LocationListener locationListener;
     private Marker userLocationMarker;
+    private Location lastPhysicalLocation;
+    private boolean gpsUpdatesStarted;
+    private boolean mapResumed;
+    private static final long MAX_LOCATION_AGE_NANOS = 120_000_000_000L;
+    private static final float MAX_LOCATION_ACCURACY_METERS = 50f;
+    private final Set<String> cloudPinIds = new HashSet<>();
+    private int mapListenerGeneration;
 
     private final Handler waveformHandler = new Handler(Looper.getMainLooper());
     private Runnable waveformRunnable;
@@ -239,6 +250,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
             double lng = state.getDouble("campus_lng", UCF_STUDENT_UNION.getLongitude());
             currentSimulatedTarget = new LatLng(lat, lng);
             isDevSimMode = state.getBoolean("campus_dev_sim", false);
+            lastPhysicalLocation = state.getParcelable("campus_physical_location");
             recordingReplyTo = state.getString("recorder_reply_to", null);
             recordingParentId = state.getString("recorder_parent_id", null);
         }
@@ -317,13 +329,14 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         View btnMyLocation = findViewById(R.id.btn_my_location);
         if (btnMyLocation != null) {
             btnMyLocation.setOnClickListener(v -> {
+                if (!requireUsableLocation()) return;
                 if (mapLibreMap != null) {
                     mapLibreMap.animateCamera(CameraUpdateFactory.newCameraPosition(
                             new CameraPosition.Builder()
                                     .target(currentSimulatedTarget)
                                     .zoom(16.0)
                                     .build()));
-                    Toast.makeText(CampusMapActivity.this, "Re-centered on UCF Campus position", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(CampusMapActivity.this, "Re-centered on your location", Toast.LENGTH_SHORT).show();
                 }
             });
         }
@@ -349,8 +362,9 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     }
 
     private void updateLiveUserMarker(LatLng latLng) {
-        if (mapLibreMap == null || latLng == null) return;
+        if (latLng == null) return;
         currentSimulatedTarget = latLng;
+        if (mapLibreMap == null) return;
 
         if (userLocationMarker == null) {
             userLocationMarker = mapLibreMap.addMarker(new MarkerOptions()
@@ -459,23 +473,40 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                         case 0:
                             isDevSimMode = !isDevSimMode;
                             Toast.makeText(this, isDevSimMode ? "Dev Sim Mode ON - Tap map to set location!" : "Dev Sim Mode OFF", Toast.LENGTH_SHORT).show();
+                            if (!isDevSimMode) {
+                                isAutoWalking = false;
+                                if (autoWalkRunnable != null) autoWalkHandler.removeCallbacks(autoWalkRunnable);
+                                if (lastPhysicalLocation != null) updateLiveUserMarker(new LatLng(lastPhysicalLocation.getLatitude(), lastPhysicalLocation.getLongitude()));
+                            }
                             break;
                         case 1:
+                            isDevSimMode = true;
+                            updateLiveUserMarker(UCF_STUDENT_UNION);
                             moveCameraTo(UCF_STUDENT_UNION, "Student Union");
                             break;
                         case 2:
+                            isDevSimMode = true;
+                            updateLiveUserMarker(UCF_LIBRARY);
                             moveCameraTo(UCF_LIBRARY, "John C. Hitt Library");
                             break;
                         case 3:
+                            isDevSimMode = true;
+                            updateLiveUserMarker(UCF_MEMORY_MALL);
                             moveCameraTo(UCF_MEMORY_MALL, "Memory Mall");
                             break;
                         case 4:
+                            isDevSimMode = true;
+                            updateLiveUserMarker(UCF_PEGASUS_CIRCLE);
                             moveCameraTo(UCF_PEGASUS_CIRCLE, "Pegasus Circle");
                             break;
                         case 5:
+                            isDevSimMode = true;
+                            updateLiveUserMarker(UCF_ENGINEERING_1);
                             moveCameraTo(UCF_ENGINEERING_1, "Engineering I & II");
                             break;
                         case 6:
+                            isDevSimMode = true;
+                            updateLiveUserMarker(UCF_ARENA);
                             moveCameraTo(UCF_ARENA, "Addition Financial Arena");
                             break;
                         case 7:
@@ -500,6 +531,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
             Toast.makeText(this, "⏹️ Auto-Walk Patrol stopped.", Toast.LENGTH_SHORT).show();
         } else {
             isAutoWalking = true;
+            isDevSimMode = true;
             Toast.makeText(this, "🚶‍♂️ Auto-Walk Patrol started! Testing 50m geofence unlocking...", Toast.LENGTH_LONG).show();
 
             autoWalkRunnable = new Runnable() {
@@ -708,6 +740,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         // Fetch avatar photo Base64 / URL from Cloud Firestore so it stays synced across sessions & devices!
         if (currentUser != null && firestoreHelper != null) {
             firestoreHelper.getUserFromFirestore(currentUser.getUid(), documentSnapshot -> {
+                if (isFinishing() || isDestroyed()) return;
                 if (documentSnapshot.exists()) {
                     String firestoreAvatar = documentSnapshot.getString("avatar_url");
                     if (!TextUtils.isEmpty(firestoreAvatar)) {
@@ -763,6 +796,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
 
             // Add 22 UCF Campus Building Name Badges directly on map!
             addBuildingNameLabels();
+            if (isDevSimMode || isUsableLocation(lastPhysicalLocation)) updateLiveUserMarker(currentSimulatedTarget);
 
             // Add Default UCF Voice Drop Pins with Author Names
             addVoicePinMarker(UCF_STUDENT_UNION, "Drop by Alex Knight (alex@ucf.edu)", "Length: 1:24 • Student Union", null);
@@ -829,16 +863,27 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     }
 
     private void loadVoiceDropsFromFirestoreRealtime() {
-        if (firestoreHelper == null) return;
+        if (firestoreHelper == null || voiceMemosRealtimeRegistration != null) return;
+        final int generation = ++mapListenerGeneration;
 
         voiceMemosRealtimeRegistration = firestoreHelper.listenToVoiceMemosRealtime((queryDocumentSnapshots, error) -> {
+            if (generation != mapListenerGeneration || isDestroyed()) return;
             if (error != null) {
                 Log.e(TAG, "Error in real-time voice_memos listener: " + error.getMessage(), error);
                 return;
             }
 
             if (queryDocumentSnapshots != null) {
-                for (DocumentChange change : queryDocumentSnapshots.getDocumentChanges()) {
+                // A new listener's first snapshot has no REMOVED events for time spent away.
+                // Reconcile only a server snapshot; an incomplete offline cache must not erase pins.
+                if (!queryDocumentSnapshots.getMetadata().isFromCache()) {
+                    Set<String> present = new HashSet<>();
+                    for (DocumentSnapshot doc : queryDocumentSnapshots.getDocuments()) present.add(doc.getId());
+                    for (String id : new HashSet<>(cloudPinIds)) {
+                        if (!present.contains(id)) removeVoicePin(id);
+                    }
+                }
+                for (DocumentChange change : queryDocumentSnapshots.getDocumentChanges(MetadataChanges.INCLUDE)) {
                     DocumentSnapshot doc = change.getDocument();
                     String postId = doc.getId();
                     if (change.getType() == DocumentChange.Type.REMOVED) {
@@ -846,6 +891,8 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                         continue;
                     }
 
+                    if (doc.getMetadata().hasPendingWrites()) continue;
+                    cloudPinIds.add(postId);
                     Double lat = doc.getDouble("latitude");
                     Double lng = doc.getDouble("longitude");
                     String locName = doc.getString("location_name");
@@ -855,7 +902,8 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                     String authorEmail = doc.getString("author_email");
                     String createAtRaw = doc.getString("create_at");
 
-                    if (lat != null && lng != null) {
+                    if (lat != null && lng != null && Double.isFinite(lat) && Double.isFinite(lng)
+                            && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
                         LatLng pos = new LatLng(lat, lng);
                         long dur = duration != null ? duration : 15;
                         long createdAtMs = System.currentTimeMillis();
@@ -869,6 +917,8 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                         String snippet = "Length: " + dur + "s • " + (locName != null ? locName : "UCF Campus");
 
                         addOrUpdateVoicePin(postId, pos, title, snippet, name, email, audioUrl, dur, createdAtMs);
+                    } else {
+                        removeVoicePin(postId);
                     }
                 }
             }
@@ -1023,6 +1073,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     }
 
     private void loadBitmapIntoMarker(Marker marker, File file) {
+        if (isFinishing() || isDestroyed()) return;
         Glide.with(this)
                 .asBitmap()
                 .load(file)
@@ -1044,6 +1095,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     }
 
     private void loadBitmapUrlIntoMarker(Marker marker, String url) {
+        if (isFinishing() || isDestroyed()) return;
         if (url == null) return;
 
         Object imageModel = url;
@@ -1136,7 +1188,6 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     }
 
     private void moveCameraTo(LatLng target, String label) {
-        currentSimulatedTarget = target;
         if (mapLibreMap != null) {
             mapLibreMap.animateCamera(CameraUpdateFactory.newCameraPosition(
                     new CameraPosition.Builder()
@@ -1173,41 +1224,72 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
 
     private void setupRealGpsLocationTracking() {
         locationManager = (LocationManager) getSystemService(LOCATION_SERVICE);
-        locationListener = location -> {
-            if (location != null && !isDevSimMode) {
-                LatLng latLng = new LatLng(location.getLatitude(), location.getLongitude());
-                updateLiveUserMarker(latLng);
-                Log.d(TAG, "Real GPS Location updated: " + location.getLatitude() + ", " + location.getLongitude());
+        locationListener = new LocationListener() {
+            @Override public void onLocationChanged(@NonNull Location location) { acceptPhysicalLocation(location); }
+            @Override public void onProviderDisabled(@NonNull String provider) {
+                if (!isDevSimMode) Toast.makeText(CampusMapActivity.this,
+                        "Location provider disabled. Enable device location for nearby drops.", Toast.LENGTH_LONG).show();
             }
+            @Override public void onProviderEnabled(@NonNull String provider) { }
+            @Override public void onStatusChanged(String provider, int status, Bundle extras) { }
         };
+    }
 
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-            startGpsUpdates();
-        }
+    private void acceptPhysicalLocation(Location location) {
+        if (!isUsableLocation(location)) return;
+        if (isUsableLocation(lastPhysicalLocation)
+                && location.getElapsedRealtimeNanos() < lastPhysicalLocation.getElapsedRealtimeNanos()) return;
+        lastPhysicalLocation = new Location(location);
+        if (!isDevSimMode) updateLiveUserMarker(new LatLng(location.getLatitude(), location.getLongitude()));
+    }
+
+    static boolean isUsableLocation(Location location) {
+        if (location == null || !location.hasAccuracy() || !Float.isFinite(location.getAccuracy())
+                || location.getAccuracy() < 0 || location.getAccuracy() > MAX_LOCATION_ACCURACY_METERS
+                || !Double.isFinite(location.getLatitude()) || Math.abs(location.getLatitude()) > 90
+                || !Double.isFinite(location.getLongitude()) || Math.abs(location.getLongitude()) > 180) return false;
+        long age = SystemClock.elapsedRealtimeNanos() - location.getElapsedRealtimeNanos();
+        return location.getElapsedRealtimeNanos() > 0 && age >= 0 && age <= MAX_LOCATION_AGE_NANOS;
+    }
+
+    private String locationProblem() {
+        if (isDevSimMode) return null;
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED)
+            return "Allow precise location in app permissions to post or unlock nearby drops.";
+        if (locationManager == null || (!locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                && !locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)))
+            return "Device location is off. Enable it to post or unlock nearby drops.";
+        if (!isUsableLocation(lastPhysicalLocation))
+            return "Waiting for a fresh location accurate to 50m. Move outdoors and try again.";
+        return null;
+    }
+
+    private boolean requireUsableLocation() {
+        startGpsUpdates();
+        String problem = locationProblem();
+        if (problem == null) return true;
+        Toast.makeText(this, problem, Toast.LENGTH_LONG).show();
+        return false;
     }
 
     private void startGpsUpdates() {
-        if (locationManager != null && locationListener != null) {
-            try {
-                if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-                    locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000, 1.0f, locationListener);
-                    locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000, 1.0f, locationListener);
-                    Location lastKnown = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER);
-                    if (lastKnown == null) {
-                        lastKnown = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
-                    }
-                    if (lastKnown != null && !isDevSimMode) {
-                        LatLng latLng = new LatLng(lastKnown.getLatitude(), lastKnown.getLongitude());
-                        updateLiveUserMarker(latLng);
-                    }
-                }
-            } catch (Exception e) {
-                Log.e(TAG, "Error starting GPS updates", e);
+        if (!mapResumed || gpsUpdatesStarted || locationManager == null || locationListener == null) return;
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return;
+        try {
+            for (String provider : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
+                if (!locationManager.isProviderEnabled(provider)) continue;
+                locationManager.requestLocationUpdates(provider, 2000, 1.0f, locationListener);
+                gpsUpdatesStarted = true;
+                Location cached = locationManager.getLastKnownLocation(provider);
+                if (cached != null) acceptPhysicalLocation(cached);
             }
+        } catch (SecurityException | IllegalArgumentException e) {
+            Log.e(TAG, "Could not start location updates", e);
         }
     }
 
     private void stopGpsUpdates() {
+        gpsUpdatesStarted = false;
         if (locationManager != null && locationListener != null) {
             try {
                 locationManager.removeUpdates(locationListener);
@@ -1279,6 +1361,11 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                 VoicePin parent = voicePins.get(parentDropId);
                 showCommentsSheet(parentDropId, parent != null ? parent.marker.getTitle() : "Voice drop", "UCF Campus");
             } else {
+                String locationError = locationProblem();
+                if (locationError != null) {
+                    recorderSheet.showPublishingState(false, locationError + " Your draft is still available.");
+                    return false;
+                }
                 ConnectivityManager connectivity = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
                 NetworkCapabilities network = connectivity.getNetworkCapabilities(connectivity.getActiveNetwork());
                 if (network == null || !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
@@ -1333,8 +1420,20 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         }
     }
 
+    private boolean requireDropLocation(LatLng position, boolean ownerExempt) {
+        if (ownerExempt) return true;
+        if (!requireUsableLocation()) return false;
+        if (position == null) return false;
+        float[] distance = new float[1];
+        Location.distanceBetween(currentSimulatedTarget.getLatitude(), currentSimulatedTarget.getLongitude(),
+                position.getLatitude(), position.getLongitude(), distance);
+        if (distance[0] <= 50f) return true;
+        Toast.makeText(this, "Voice drop locked. Move within 50m to listen or reply.", Toast.LENGTH_LONG).show();
+        return false;
+    }
+
     private void showDropCalloutSheet(VoicePin pin) {
-        showDropCalloutSheet(pin, pin.marker.getTitle(), pin.marker.getSnippet(), pin.audioUrl, pin.position);
+        showDropCalloutSheet(pin, pin.marker.getTitle(), pin.marker.getSnippet(), pin.audioUrl, pin.marker.getPosition());
     }
 
     private void showDropCalloutSheet(String title, String description, String audioFilePath, LatLng pinLatLng) {
@@ -1379,9 +1478,10 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
 
         // Calculate 50m Geofence Distance!
         float distanceMeters = 0.0f;
-        boolean isUnlocked = true;
+        String locationError = locationProblem();
+        boolean isUnlocked = isMyDrop;
 
-        if (pinLatLng != null && currentSimulatedTarget != null) {
+        if (locationError == null && pinLatLng != null && currentSimulatedTarget != null) {
             float[] results = new float[1];
             Location.distanceBetween(
                     currentSimulatedTarget.getLatitude(), currentSimulatedTarget.getLongitude(),
@@ -1397,6 +1497,8 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
             String statusNote;
             if (isMyDrop) {
                 statusNote = " • 👑 Your Drop (Unlocked Everywhere)";
+            } else if (locationError != null) {
+                statusNote = " • " + locationError;
             } else if (isUnlocked) {
                 statusNote = " • 🔓 Unlocked (" + (int) distanceMeters + "m away)";
             } else {
@@ -1406,27 +1508,22 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         }
 
         final boolean canPlay = isUnlocked;
-        final float finalDistance = distanceMeters;
+        final boolean ownerExempt = isMyDrop;
 
         // PLAY Button with 50m Geofence Security Check & Waveform Animation!
         View btnPlay = sheet.findViewById(R.id.btn_play_drop);
         if (btnPlay != null) {
             Button playBtn = (Button) btnPlay;
 
-            if (!canPlay) {
-                playBtn.setText("🔒 LOCKED");
-                playBtn.setOnClickListener(v -> {
-                    Toast.makeText(CampusMapActivity.this, "🔒 Voice drop locked! You are " + (int) finalDistance + "m away. Move within 50m to unlock & listen!", Toast.LENGTH_LONG).show();
-                });
-            } else {
-                playBtn.setText("PLAY");
-                playBtn.setOnClickListener(v -> {
+            playBtn.setText(canPlay ? "PLAY" : "🔒 LOCKED");
+            playBtn.setOnClickListener(v -> {
                     if (dropPlayer != null && dropPlayer.isPlaying()) {
                         dropPlayer.pause();
                         playBtn.setText("PLAY");
                         stopWaveformAnimation();
                         Toast.makeText(CampusMapActivity.this, "Playback paused", Toast.LENGTH_SHORT).show();
                     } else {
+                        if (!requireDropLocation(pinLatLng, ownerExempt)) return;
                         playBtn.setEnabled(false);
                         playBtn.setText("...");
                         releaseDropPlayer();
@@ -1440,6 +1537,12 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                                         loadingPlayer.setDataSource(playFile.getAbsolutePath());
                                         loadingPlayer.setOnPreparedListener(mp -> {
                                             if (dropPlayer != loadingPlayer) return;
+                                            if (!requireDropLocation(pinLatLng, ownerExempt)) {
+                                                releaseDropPlayer();
+                                                playBtn.setEnabled(true);
+                                                playBtn.setText("PLAY");
+                                                return;
+                                            }
                                             playBtn.setEnabled(true);
                                             playBtn.setText("PAUSE");
                                             loadingPlayer.start();
@@ -1468,27 +1571,20 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                                 });
                     }
                 });
-            }
         }
 
         // REPLY Button with 50m Geofence Security Check!
         View btnReply = sheet.findViewById(R.id.btn_reply_drop);
         if (btnReply != null) {
             Button replyBtn = (Button) btnReply;
-            if (!canPlay) {
-                replyBtn.setText("🔒 LOCKED");
-                replyBtn.setOnClickListener(v -> {
-                    Toast.makeText(CampusMapActivity.this, "🔒 Voice drop locked! You are " + (int) finalDistance + "m away. Move within 50m to listen and reply!", Toast.LENGTH_LONG).show();
-                });
-            } else {
-                replyBtn.setText("REPLY");
-                replyBtn.setOnClickListener(v -> {
+            replyBtn.setText(canPlay ? "REPLY" : "🔒 LOCKED");
+            replyBtn.setOnClickListener(v -> {
+                    if (!requireDropLocation(pinLatLng, ownerExempt)) return;
                     stopWaveformAnimation();
                     releaseDropPlayer();
                     sheet.dismiss();
                     showCommentsSheet(pin != null ? pin.id : title, title, description);
                 });
-            }
         }
 
         // Report Pin Button -> Opens Report User Screen passing reported user & drop info
@@ -1567,6 +1663,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     }
 
     private void removeVoicePin(String postId) {
+        cloudPinIds.remove(postId);
         VoicePin pin = voicePins.remove(postId);
         if (pin != null && mapLibreMap != null) mapLibreMap.removeMarker(pin.marker);
     }
@@ -1614,6 +1711,8 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     protected void onResume() {
         super.onResume();
         if (mapView != null) mapView.onResume();
+        mapResumed = true;
+        startGpsUpdates();
         if (mapLibreMap != null && mapLibreMap.getStyle() != null) loadVoiceDropsFromFirestoreRealtime();
         ThemeUtils.applyTheme(this);
         loadUserAvatarHeader();
@@ -1629,6 +1728,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
 
     @Override
     protected void onPause() {
+        mapResumed = false;
         super.onPause();
         if (mapView != null) mapView.onPause();
         stopGpsUpdates();
@@ -1641,9 +1741,11 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
             recorderSheet.stopForLifecycle();
         }
         if (voiceMemosRealtimeRegistration != null) {
+            mapListenerGeneration++;
             voiceMemosRealtimeRegistration.remove();
             voiceMemosRealtimeRegistration = null;
         }
+        isAutoWalking = false;
         if (autoWalkRunnable != null) {
             autoWalkHandler.removeCallbacks(autoWalkRunnable);
             autoWalkRunnable = null;
@@ -1659,6 +1761,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         outState.putDouble("campus_lat", currentSimulatedTarget.getLatitude());
         outState.putDouble("campus_lng", currentSimulatedTarget.getLongitude());
         outState.putBoolean("campus_dev_sim", isDevSimMode);
+        outState.putParcelable("campus_physical_location", lastPhysicalLocation);
         if (recorderSheet != null && recorderSheet.isShowing()) {
             outState.putBundle("recorder_draft", recorderSheet.saveDraftState());
             outState.putString("recorder_reply_to", recordingReplyTo);
@@ -1682,9 +1785,11 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
             else recorderSheet.dismiss();
         }
         if (voiceMemosRealtimeRegistration != null) {
+            mapListenerGeneration++;
             voiceMemosRealtimeRegistration.remove();
             voiceMemosRealtimeRegistration = null;
         }
+        isAutoWalking = false;
         if (autoWalkRunnable != null) {
             autoWalkHandler.removeCallbacks(autoWalkRunnable);
             autoWalkRunnable = null;

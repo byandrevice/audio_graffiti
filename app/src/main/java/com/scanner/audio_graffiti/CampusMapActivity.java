@@ -136,6 +136,42 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
 
     private LocationManager locationManager;
     private LocationListener locationListener;
+    private Marker userLocationMarker;
+
+    private Icon getUserLocationIcon() {
+        try {
+            Drawable drawable = ContextCompat.getDrawable(this, R.drawable.campus_user_location);
+            if (drawable != null) {
+                int width = drawable.getIntrinsicWidth();
+                int height = drawable.getIntrinsicHeight();
+                if (width <= 0) width = 120;
+                if (height <= 0) height = 120;
+                Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(bitmap);
+                drawable.setBounds(0, 0, canvas.getWidth(), canvas.getHeight());
+                drawable.draw(canvas);
+                return IconFactory.getInstance(this).fromBitmap(bitmap);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Error generating user location icon", e);
+        }
+        return getCustomVoicePinIcon();
+    }
+
+    private void updateLiveUserMarker(LatLng latLng) {
+        currentSimulatedTarget = latLng;
+        if (mapLibreMap != null) {
+            if (userLocationMarker == null) {
+                userLocationMarker = mapLibreMap.addMarker(new MarkerOptions()
+                        .position(latLng)
+                        .title("📍 You Are Here")
+                        .snippet("Your live GPS position on UCF campus")
+                        .setIcon(getUserLocationIcon()));
+            } else {
+                userLocationMarker.setPosition(latLng);
+            }
+        }
+    }
 
     // Combined Microphone & Location Permission Launcher
     private final ActivityResultLauncher<String[]> appPermissionsLauncher = registerForActivityResult(
@@ -866,7 +902,8 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         locationManager = (LocationManager) getSystemService(LOCATION_SERVICE);
         locationListener = location -> {
             if (location != null && !isDevSimMode) {
-                currentSimulatedTarget = new LatLng(location.getLatitude(), location.getLongitude());
+                LatLng latLng = new LatLng(location.getLatitude(), location.getLongitude());
+                updateLiveUserMarker(latLng);
                 Log.d(TAG, "Real GPS Location updated: " + location.getLatitude() + ", " + location.getLongitude());
             }
         };
@@ -887,7 +924,8 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                         lastKnown = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
                     }
                     if (lastKnown != null && !isDevSimMode) {
-                        currentSimulatedTarget = new LatLng(lastKnown.getLatitude(), lastKnown.getLongitude());
+                        LatLng latLng = new LatLng(lastKnown.getLatitude(), lastKnown.getLongitude());
+                        updateLiveUserMarker(latLng);
                     }
                 }
             } catch (Exception e) {

@@ -21,6 +21,7 @@ import com.google.android.material.card.MaterialCardView;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
 import com.scanner.audio_graffiti.R;
+import com.scanner.audio_graffiti.firebase.FirestoreHelper;
 import com.scanner.audio_graffiti.notification.NotificationHelper;
 import com.scanner.audio_graffiti.repository.VoiceDropRepository;
 import com.scanner.audio_graffiti.util.KeywordFilterUtils;
@@ -229,20 +230,51 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
             holder.time.setText(item.getTimeAgoFormatted());
             holder.playBtn.setText("▶ " + item.duration);
 
-            // Load User Custom Profile Avatar Photo
+            // Load Comment Author Avatar Photo (supporting both current user and other repliers from Firestore)
             Context context = holder.itemView.getContext();
-            SharedPreferences prefs = context.getSharedPreferences("profile_prefs", Context.MODE_PRIVATE);
-            FirebaseUser currentUser = FirebaseAuth.getInstance().getCurrentUser();
-            String uid = (currentUser != null && currentUser.getUid() != null) ? currentUser.getUid() : "user";
-            String localAvatarPath = prefs.getString("saved_avatar_path_" + uid, null);
+            String authorStr = item.author;
+            String commentAuthorEmail = null;
+            int start = authorStr != null ? authorStr.lastIndexOf('(') : -1;
+            int end = authorStr != null ? authorStr.lastIndexOf(')') : -1;
+            if (start != -1 && end != -1 && end > start) {
+                commentAuthorEmail = authorStr.substring(start + 1, end).trim();
+            }
 
-            if (!TextUtils.isEmpty(localAvatarPath) && new File(localAvatarPath).exists()) {
+            FirebaseUser currentUser = FirebaseAuth.getInstance().getCurrentUser();
+            File avatarFile = null;
+            if (currentUser != null && commentAuthorEmail != null && commentAuthorEmail.equals(currentUser.getEmail())) {
+                String uid = currentUser.getUid();
+                avatarFile = new File(context.getFilesDir(), "user_avatar_" + uid + ".png");
+            }
+
+            if (avatarFile != null && avatarFile.exists()) {
                 holder.commentAvatar.setPadding(0, 0, 0, 0);
                 holder.commentAvatar.setImageTintList(null);
                 Glide.with(context)
-                        .load(new File(localAvatarPath))
+                        .load(avatarFile)
                         .circleCrop()
                         .into(holder.commentAvatar);
+            } else if (commentAuthorEmail != null) {
+                new FirestoreHelper().getAvatarUrlByEmail(commentAuthorEmail, avatarUrl -> {
+                    if (!TextUtils.isEmpty(avatarUrl)) {
+                        File remoteFile = new File(avatarUrl);
+                        if (remoteFile.exists()) {
+                            holder.commentAvatar.setPadding(0, 0, 0, 0);
+                            holder.commentAvatar.setImageTintList(null);
+                            Glide.with(context)
+                                    .load(remoteFile)
+                                    .circleCrop()
+                                    .into(holder.commentAvatar);
+                        } else {
+                            holder.commentAvatar.setPadding(0, 0, 0, 0);
+                            holder.commentAvatar.setImageTintList(null);
+                            Glide.with(context)
+                                    .load(avatarUrl)
+                                    .circleCrop()
+                                    .into(holder.commentAvatar);
+                        }
+                    }
+                });
             }
 
             if (item.replyToUser != null && !item.replyToUser.isEmpty()) {

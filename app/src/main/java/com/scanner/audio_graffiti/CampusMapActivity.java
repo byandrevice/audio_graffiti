@@ -865,34 +865,71 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     private void loadAvatarForMarker(Marker marker, String authorEmail) {
         if (marker == null) return;
 
-        File avatarFile = null;
         FirebaseUser currentUser = mAuth != null ? mAuth.getCurrentUser() : null;
-        
-        if (currentUser != null && (authorEmail == null || authorEmail.equals(currentUser.getEmail()))) {
+        File avatarFile = null;
+
+        if (currentUser != null && authorEmail != null && authorEmail.equals(currentUser.getEmail())) {
             String uid = currentUser.getUid();
             avatarFile = new File(getFilesDir(), "user_avatar_" + uid + ".png");
         }
 
         if (avatarFile != null && avatarFile.exists()) {
-            Glide.with(this)
-                    .asBitmap()
-                    .load(avatarFile)
-                    .circleCrop()
-                    .into(new CustomTarget<Bitmap>() {
-                        @Override
-                        public void onResourceReady(@NonNull Bitmap resource, Transition<? super Bitmap> transition) {
-                            try {
-                                Bitmap pinBmp = createCircularAvatarBitmap(resource);
-                                Icon avatarIcon = IconFactory.getInstance(CampusMapActivity.this).fromBitmap(pinBmp);
-                                marker.setIcon(avatarIcon);
-                            } catch (Exception e) {
-                                Log.e(TAG, "Error setting avatar pin icon", e);
-                            }
-                        }
-                        @Override
-                        public void onLoadCleared(@NonNull Drawable placeholder) {}
-                    });
+            loadBitmapIntoMarker(marker, avatarFile);
+        } else if (authorEmail != null && firestoreHelper != null) {
+            // Fetch other user's avatar from Firestore users collection by email
+            firestoreHelper.getAvatarUrlByEmail(authorEmail, avatarUrl -> {
+                if (!TextUtils.isEmpty(avatarUrl)) {
+                    File remoteFile = new File(avatarUrl);
+                    if (remoteFile.exists()) {
+                        loadBitmapIntoMarker(marker, remoteFile);
+                    } else {
+                        loadBitmapUrlIntoMarker(marker, avatarUrl);
+                    }
+                }
+            });
         }
+    }
+
+    private void loadBitmapIntoMarker(Marker marker, File file) {
+        Glide.with(this)
+                .asBitmap()
+                .load(file)
+                .circleCrop()
+                .into(new CustomTarget<Bitmap>() {
+                    @Override
+                    public void onResourceReady(@NonNull Bitmap resource, Transition<? super Bitmap> transition) {
+                        try {
+                            Bitmap pinBmp = createCircularAvatarBitmap(resource);
+                            Icon avatarIcon = IconFactory.getInstance(CampusMapActivity.this).fromBitmap(pinBmp);
+                            marker.setIcon(avatarIcon);
+                        } catch (Exception e) {
+                            Log.e(TAG, "Error setting avatar pin icon", e);
+                        }
+                    }
+                    @Override
+                    public void onLoadCleared(@NonNull Drawable placeholder) {}
+                });
+    }
+
+    private void loadBitmapUrlIntoMarker(Marker marker, String url) {
+        Glide.with(this)
+                .asBitmap()
+                .load(url)
+                .circleCrop()
+                .into(new CustomTarget<Bitmap>() {
+                    @Override
+                    public void onResourceReady(@NonNull Bitmap resource, Transition<? super Bitmap> transition) {
+                        try {
+                            Bitmap pinBmp = createCircularAvatarBitmap(resource);
+                            Icon avatarIcon = IconFactory.getInstance(CampusMapActivity.this).fromBitmap(pinBmp);
+                            marker.setIcon(avatarIcon);
+                        } catch (Exception e) {
+                            Log.e(TAG, "Error setting avatar pin icon URL", e);
+                        }
+                    }
+                    @Override
+                    public void onLoadCleared(@NonNull Drawable placeholder) {}
+                });
     }
 
     private void setupLandmarkChips() {

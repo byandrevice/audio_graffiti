@@ -89,6 +89,24 @@ public class FirestoreHelper {
                 .addOnFailureListener(e -> Log.e(TAG, "updateAvatarUrlInFirestore error: " + e.getMessage()));
     }
 
+    // Fetch user avatar URL by email from Firestore 'users' collection
+    public void getAvatarUrlByEmail(String email, OnSuccessListener<String> listener) {
+        if (email == null || email.isEmpty()) return;
+        firestore.collection("users")
+                .whereEqualTo("email", email)
+                .get()
+                .addOnSuccessListener(querySnapshot -> {
+                    for (DocumentSnapshot doc : querySnapshot.getDocuments()) {
+                        String avatarUrl = doc.getString("avatar_url");
+                        if (avatarUrl != null && !avatarUrl.isEmpty()) {
+                            listener.onSuccess(avatarUrl);
+                            return;
+                        }
+                    }
+                })
+                .addOnFailureListener(e -> Log.e(TAG, "getAvatarUrlByEmail error: " + e.getMessage()));
+    }
+
     // Delete user from Firestore
     public void deleteUserFromFirestore(String uid) {
         if (uid == null || uid.isEmpty()) return;

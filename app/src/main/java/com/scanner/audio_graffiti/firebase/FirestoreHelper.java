@@ -4,6 +4,7 @@ import android.util.Log;
 import com.google.android.gms.tasks.OnSuccessListener;
 import com.google.android.gms.tasks.Task;
 import com.google.firebase.firestore.DocumentSnapshot;
+import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.EventListener;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.ListenerRegistration;
@@ -116,8 +117,10 @@ public class FirestoreHelper {
     }
 
     // Save Voice Memo in Firestore 'voice_memos' collection
-    public void saveVoiceMemoToFirestore(VoiceMemo memo) {
+    public DocumentReference saveVoiceMemoToFirestore(VoiceMemo memo, String ownerUid) {
+        if (ownerUid == null || ownerUid.isEmpty()) throw new IllegalArgumentException("A signed-in owner is required");
         Map<String, Object> memoData = new HashMap<>();
+        memoData.put("owner_uid", ownerUid);
         memoData.put("pin_id", memo.getUserId());
         memoData.put("latitude", memo.getLatitude());
         memoData.put("longitude", memo.getLongitude());
@@ -129,9 +132,10 @@ public class FirestoreHelper {
         memoData.put("author_email", memo.getAuthorEmail());
         memoData.put("create_at", memo.getCreateAt());
 
-        firestore.collection("voice_memos")
-                .add(memoData)
+        DocumentReference post = firestore.collection("voice_memos").document();
+        post.set(memoData)
                 .addOnFailureListener(e -> Log.e(TAG, "saveVoiceMemoToFirestore error: " + e.getMessage()));
+        return post;
     }
 
     // Fetch all saved voice memos from Firestore 'voice_memos' collection
@@ -148,10 +152,11 @@ public class FirestoreHelper {
     }
 
     // Save User/Pin Report to Firestore 'reports' collection
-    public void saveReportToFirestore(String reporterUid, String reportedUser, String reason, String details) {
+    public void saveReportToFirestore(String reporterUid, String reportedUser, String postId, String reason, String details) {
         Map<String, Object> reportData = new HashMap<>();
         reportData.put("reporter_uid", reporterUid != null ? reporterUid : "anonymous");
         reportData.put("reported_user", reportedUser != null ? reportedUser : "@campusknight");
+        if (postId != null && !postId.isEmpty()) reportData.put("reported_post_id", postId);
         reportData.put("reason", reason != null ? reason : "General report");
         reportData.put("details", details != null ? details : "");
         reportData.put("status", "PENDING_REVIEW");

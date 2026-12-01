@@ -127,11 +127,15 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
             recorder = new MediaRecorder();
             recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            recorder.setMaxDuration(60_000);
             recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
             recorder.setAudioEncodingBitRate(128000);
             recorder.setAudioSamplingRate(44100);
             recorder.setOutputFile(output.getAbsolutePath());
             recorder.setOnErrorListener((source, what, extra) -> recordingFailed(R.string.campus_recording_error));
+            recorder.setOnInfoListener((source, what, extra) -> {
+                if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) stopCapture();
+            });
             recorder.prepare();
             recorder.start();
             started = SystemClock.elapsedRealtime();
@@ -245,6 +249,7 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
             output = null;
         }
         if (title != null) title.setText(R.string.campus_recording_error);
+        if (stopButton != null) stopButton.setVisibility(View.GONE);
         Toast.makeText(getContext(), messageId, Toast.LENGTH_LONG).show();
         if (message != null) {
             message.setText(messageId);

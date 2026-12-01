@@ -1,0 +1,6 @@
+{
+  "emulators": {
+    "auth": { "port": 9095 },
+    "ui": { "enabled": false }
+  }
+}

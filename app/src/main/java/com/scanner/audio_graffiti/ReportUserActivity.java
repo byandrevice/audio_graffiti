@@ -34,6 +34,7 @@ public class ReportUserActivity extends AppCompatActivity {
     private FirebaseAuth mAuth;
 
     private String reportedUser = "@campusknight";
+    private String reportedPostId;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -61,6 +62,7 @@ public class ReportUserActivity extends AppCompatActivity {
 
         // Read reported user/drop info from Intent Extras
         if (getIntent() != null) {
+            reportedPostId = getIntent().getStringExtra("reported_post_id");
             String intentUser = getIntent().getStringExtra("reported_user_name");
             String intentContext = getIntent().getStringExtra("reported_drop_title");
 
@@ -139,7 +141,7 @@ public class ReportUserActivity extends AppCompatActivity {
         String reporterUid = (mAuth != null && mAuth.getCurrentUser() != null) ? mAuth.getCurrentUser().getUid() : "anonymous";
 
         // Save report record to Cloud Firestore
-        firestoreHelper.saveReportToFirestore(reporterUid, reportedUser, selectedReason, details);
+        firestoreHelper.saveReportToFirestore(reporterUid, reportedUser, reportedPostId, selectedReason, details);
 
         Toast.makeText(this, "🛡️ Report submitted! Thank you for keeping UCF safe.", Toast.LENGTH_LONG).show();
         finish();

@@ -57,14 +57,14 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
         void onRecordReply(String replyToUsername);
     }
 
-    public VoiceCommentsSheet(@NonNull Context context, String title, String authorLocation, OnRecordReplyListener listener) {
-        this(context, title, authorLocation, VoiceDropRepository.getComments(context, title), VoiceDropRepository.getLikes(context, title), listener);
+    public VoiceCommentsSheet(@NonNull Context context, String dropId, String title, String authorLocation, OnRecordReplyListener listener) {
+        this(context, dropId, title, authorLocation, VoiceDropRepository.getComments(context, dropId), VoiceDropRepository.getLikes(context, dropId), listener);
     }
 
-    public VoiceCommentsSheet(@NonNull Context context, String title, String authorLocation, List<CommentItem> comments, int initialLikes, OnRecordReplyListener listener) {
+    public VoiceCommentsSheet(@NonNull Context context, String dropId, String title, String authorLocation, List<CommentItem> comments, int initialLikes, OnRecordReplyListener listener) {
         super(context);
         setContentView(R.layout.campus_comments_sheet);
-        this.dropId = title;
+        this.dropId = dropId;
         this.recordReplyListener = listener;
 
         // Read stored likes count from VoiceDropRepository if present

@@ -25,7 +25,6 @@ import com.google.firebase.firestore.ListenerRegistration;
 import com.scanner.audio_graffiti.CampusMapActivity;
 import com.scanner.audio_graffiti.R;
 import com.scanner.audio_graffiti.firebase.FirestoreHelper;
-import com.scanner.audio_graffiti.notification.NotificationHelper;
 import com.scanner.audio_graffiti.repository.VoiceDropRepository;
 import com.scanner.audio_graffiti.util.KeywordFilterUtils;
 
@@ -88,20 +87,6 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
         if (memoAuthorLocation != null) memoAuthorLocation.setText(authorLocation);
         if (textLikesCount != null) textLikesCount.setText(likesCount + " Likes");
 
-        // Check if logged-in user is the owner of this voice drop pin
-        FirebaseUser currentUser = FirebaseAuth.getInstance().getCurrentUser();
-        boolean isMyDrop = false;
-        if (currentUser != null && title != null) {
-            String myEmail = currentUser.getEmail();
-            String myName = currentUser.getDisplayName();
-            if ((myEmail != null && !myEmail.isEmpty() && title.contains(myEmail)) ||
-                (myName != null && !myName.isEmpty() && title.contains(myName))) {
-                isMyDrop = true;
-            }
-        }
-
-        final boolean finalIsMyDrop = isMyDrop;
-
         // Heart Reaction Click -> Increment/Decrement Likes & Save to Repository & Cloud Firestore
         if (btnLikeMemo != null) {
             btnLikeMemo.setOnClickListener(v -> {
@@ -111,16 +96,6 @@ public class VoiceCommentsSheet extends BottomSheetDialog {
 
                 if (textLikesCount != null) {
                     textLikesCount.setText(likesCount + " Likes");
-                }
-
-                // Send live system notification ONLY if liking your own drop
-                if (isLiked && finalIsMyDrop) {
-                    NotificationHelper.sendLiveNotification(
-                            context,
-                            "❤️ Voice Drop Liked!",
-                            "Someone liked your campus voice drop! (+4h extended lifespan)",
-                            "notify_chat"
-                    );
                 }
 
                 Toast.makeText(context, isLiked ? "Liked voice drop! ❤️" : "Unliked voice drop", Toast.LENGTH_SHORT).show();

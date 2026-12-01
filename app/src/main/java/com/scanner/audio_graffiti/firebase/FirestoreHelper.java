@@ -151,6 +151,23 @@ public class FirestoreHelper {
         });
     }
 
+    /** Delete the selected memo and its embedded audio after checking the current owner. */
+    public Task<Void> deleteOwnVoiceMemo(String postId, String uid, String email) {
+        if (postId == null || postId.isEmpty() || uid == null || uid.isEmpty())
+            return Tasks.forException(new IllegalArgumentException("Please sign in to delete your voice drop."));
+        DocumentReference post = firestore.collection("voice_memos").document(postId);
+        return firestore.<Void>runTransaction(transaction -> {
+            com.google.firebase.firestore.DocumentSnapshot doc = transaction.get(post);
+            if (!doc.exists()) return null;
+            String owner = doc.getString("owner_uid");
+            boolean owns = owner != null && !owner.isEmpty() ? uid.equals(owner)
+                    : email != null && email.equalsIgnoreCase(doc.getString("author_email"));
+            if (!owns) throw new IllegalStateException("You can only delete your own voice drops.");
+            transaction.delete(post);
+            return null;
+        });
+    }
+
     private Map<String, Object> voiceMemoData(VoiceMemo memo, String ownerUid) {
         Map<String, Object> memoData = new HashMap<>();
         memoData.put("owner_uid", ownerUid);

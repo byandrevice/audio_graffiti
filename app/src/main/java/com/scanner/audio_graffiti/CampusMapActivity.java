@@ -170,6 +170,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         public final LatLng position;
         public final String authorEmail;
         public final String authorName;
+        public String ownerUid;
         public String audioUrl;
         public long durationSeconds;
         public long createdAtMs;
@@ -917,6 +918,8 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                         String snippet = "Length: " + dur + "s • " + (locName != null ? locName : "UCF Campus");
 
                         addOrUpdateVoicePin(postId, pos, title, snippet, name, email, audioUrl, dur, createdAtMs);
+                        VoicePin savedPin = voicePins.get(postId);
+                        if (savedPin != null) savedPin.ownerUid = doc.getString("owner_uid");
                     } else {
                         removeVoicePin(postId);
                     }
@@ -1469,7 +1472,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
             String myUid = currentUser.getUid();
             String userEmail = currentUser.getEmail();
             String userName = currentUser.getDisplayName();
-            if ((pin != null && myUid.equals(pin.authorEmail)) ||
+            if ((pin != null && myUid.equals(pin.ownerUid)) ||
                 (userEmail != null && !userEmail.isEmpty() && title.contains(userEmail)) ||
                 (userName != null && !userName.isEmpty() && title.contains(userName))) {
                 isMyDrop = true;
@@ -1553,6 +1556,15 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                                             stopWaveformAnimation();
                                             releaseDropPlayer();
                                         });
+                                        loadingPlayer.setOnErrorListener((mp, what, extra) -> {
+                                            if (dropPlayer == loadingPlayer) {
+                                                releaseDropPlayer();
+                                                playBtn.setEnabled(true);
+                                                playBtn.setText("PLAY");
+                                                Toast.makeText(this, "Could not play this recording. Please try again.", Toast.LENGTH_LONG).show();
+                                            }
+                                            return true;
+                                        });
                                         loadingPlayer.prepareAsync();
                                     } catch (Exception e) {
                                         Log.e(TAG, "Audio playback error", e);
@@ -1601,41 +1613,52 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
             });
         }
 
-        // Delete Voice Drop Button -> Visible if current user is the owner OR if Developer Simulation Mode is active!
-        boolean canDelete = isMyDrop || isDevSimMode;
-        final boolean finalIsMyDrop = isMyDrop;
+        // Keep developer hiding local; cloud deletion belongs only to the actual owner.
+        boolean ownsStoredPin = pin != null && currentUser != null
+                && (!TextUtils.isEmpty(pin.ownerUid) ? currentUser.getUid().equals(pin.ownerUid)
+                : currentUser.getEmail() != null && currentUser.getEmail().equalsIgnoreCase(pin.authorEmail));
         TextView btnDelete = sheet.findViewById(R.id.btn_delete_drop);
         if (btnDelete != null) {
-            if (canDelete) {
-                btnDelete.setVisibility(View.VISIBLE);
-                btnDelete.setText(isDevSimMode && !finalIsMyDrop ? "🛠️ Delete Drop (Dev Mode)" : "🗑️ Delete My Drop");
-                btnDelete.setOnClickListener(v -> {
-                    stopWaveformAnimation();
-                    releaseDropPlayer();
-                    sheet.dismiss();
-
-                    // Remove marker from MapLibre map
-                    if (pin != null) {
-                        removeVoicePin(pin.id);
-                    } else if (mapLibreMap != null) {
-                        for (Marker marker : mapLibreMap.getMarkers()) {
-                            if (title.equals(marker.getTitle())) {
-                                mapLibreMap.removeMarker(marker);
-                                break;
+            btnDelete.setVisibility(ownsStoredPin || isDevSimMode ? View.VISIBLE : View.GONE);
+            btnDelete.setText(ownsStoredPin ? "🗑️ Delete My Drop" : "🛠️ Hide Locally (Dev)");
+            btnDelete.setOnClickListener(v -> new AlertDialog.Builder(this)
+                    .setTitle(ownsStoredPin ? "Delete your voice drop?" : "Hide this pin locally?")
+                    .setMessage(ownsStoredPin ? "This removes the post and its recording for everyone."
+                            : "Developer action: the cloud post is unchanged and may reappear after refresh.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton(ownsStoredPin ? "Delete" : "Hide", (dialog, which) -> {
+                        if (!ownsStoredPin) {
+                            if (pin != null) removeVoicePin(pin.id);
+                            else if (mapLibreMap != null) {
+                                for (Marker marker : mapLibreMap.getMarkers()) {
+                                    if (title.equals(marker.getTitle())) { mapLibreMap.removeMarker(marker); break; }
+                                }
                             }
+                            sheet.dismiss();
+                            Toast.makeText(this, "Pin hidden locally. Cloud data is unchanged.", Toast.LENGTH_LONG).show();
+                            return;
                         }
-                    }
-
-                    pinAudioPaths.remove(title);
-
-                    String msg = (isDevSimMode && !finalIsMyDrop) 
-                            ? "🛠️ Dev Mode: Voice drop deleted from campus map." 
-                            : "🗑️ Your voice drop has been deleted.";
-                    Toast.makeText(CampusMapActivity.this, msg, Toast.LENGTH_SHORT).show();
-                });
-            } else {
-                btnDelete.setVisibility(View.GONE);
-            }
+                        FirebaseUser user = mAuth.getCurrentUser();
+                        if (user == null) {
+                            Toast.makeText(this, "Please sign in to delete your voice drop.", Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        btnDelete.setEnabled(false);
+                        btnDelete.setText("Deleting…");
+                        firestoreHelper.deleteOwnVoiceMemo(pin.id, user.getUid(), user.getEmail())
+                                .addOnSuccessListener(this, unused -> {
+                                    removeVoicePin(pin.id);
+                                    pinAudioPaths.remove(title);
+                                    sheet.dismiss();
+                                    Toast.makeText(this, "Voice drop deleted.", Toast.LENGTH_LONG).show();
+                                })
+                                .addOnFailureListener(this, error -> {
+                                    if (!sheet.isShowing()) return;
+                                    btnDelete.setEnabled(true);
+                                    btnDelete.setText("🗑️ Delete My Drop");
+                                    Toast.makeText(this, "Could not delete this drop. Reconnect and try again.", Toast.LENGTH_LONG).show();
+                                });
+                    }).show());
         }
 
         // Close Button

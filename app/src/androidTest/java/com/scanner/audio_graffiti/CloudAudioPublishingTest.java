@@ -414,6 +414,92 @@ public class CloudAudioPublishingTest {
         fix.setAccuracy(5); fix.setLatitude(Double.NaN); assertFalse(CampusMapActivity.isUsableLocation(fix));
     }
 
+    private static View dialogControl(int id) {
+        java.util.List<View> roots = android.view.inspector.WindowInspector.getGlobalWindowViews();
+        for (int i = roots.size() - 1; i >= 0; i--) {
+            View view = roots.get(i).findViewById(id);
+            if (view != null && view.isShown()) return view;
+        }
+        throw new AssertionError("Missing dialog control " + id);
+    }
+
+    @Test public void sharedPlaybackAndOwnDeletionPersistAcrossClientsAndRelaunch() throws Exception {
+        new RotationStateTest().grantPermissions();
+        FirebaseApp app = app(false), readerApp = app(false);
+        FirebaseFirestore db = database(app, false), reader = database(readerApp, false);
+        FirebaseAuth auth = FirebaseAuth.getInstance(app); auth.useEmulator("10.0.2.2", 9095);
+        await(auth.createUserWithEmailAndPassword("delete-" + UUID.randomUUID() + "@example.invalid", "Local-delete-only123!"));
+        FirestoreHelper helper = new FirestoreHelper(db);
+        File tone = tone("delete-" + UUID.randomUUID());
+        DocumentReference post = await(helper.publishVoiceMemo(tone, memo(), auth.getCurrentUser().getUid()));
+        tone.delete();
+        AtomicReference<CampusMapActivity> activity = new AtomicReference<>();
+        Application application = (Application) context().getApplicationContext();
+        Application.ActivityLifecycleCallbacks callbacks = new Application.ActivityLifecycleCallbacks() {
+            public void onActivityPostCreated(Activity a, Bundle b) {
+                if (a instanceof CampusMapActivity) {
+                    activity.set((CampusMapActivity) a); field(a, "mAuth", auth); field(a, "firestoreHelper", helper);
+                }
+            }
+            public void onActivityCreated(Activity a, Bundle b) { }
+            public void onActivityStarted(Activity a) { }
+            public void onActivityResumed(Activity a) { }
+            public void onActivityPaused(Activity a) { }
+            public void onActivityStopped(Activity a) { }
+            public void onActivitySaveInstanceState(Activity a, Bundle b) { }
+            public void onActivityDestroyed(Activity a) { }
+        };
+        application.registerActivityLifecycleCallbacks(callbacks);
+        try {
+            String shared = await(reader.collection("voice_memos").document(post.getId()).get(Source.SERVER)).getString("audio_file_url");
+            File cached = new File(context().getCacheDir(), "cloud_audio_" + Math.abs(shared.hashCode()) + ".m4a");
+            cached.delete();
+            File downloaded = await(new FirestoreHelper(reader).getVoiceMemoAudio(context(), shared));
+            playFile(downloaded); downloaded.delete();
+            try { await(helper.deleteOwnVoiceMemo(post.getId(), "different-owner", "verification@example.invalid")); fail("A matching label/email must not override a different owner UID"); }
+            catch (java.util.concurrent.ExecutionException expected) { }
+            assertTrue(await(post.get(Source.SERVER)).exists());
+            try (ActivityScenario<CampusMapActivity> scenario = ActivityScenario.launch(CampusMapActivity.class)) {
+                until("Saved pin must appear", () -> ((Map<?, ?>) field(activity.get(), "voicePins")).containsKey(post.getId()));
+                scenario.onActivity(a -> {
+                    call(a, "showDropCalloutSheet", ((Map<?, ?>) field(a, "voicePins")).get(post.getId()));
+                    assertEquals(View.VISIBLE, dialogControl(R.id.btn_delete_drop).getVisibility());
+                    dialogControl(R.id.btn_delete_drop).performClick();
+                    dialogControl(android.R.id.button2).performClick(); // Cancel keeps the actual post.
+                });
+                assertTrue(await(post.get(Source.SERVER)).exists());
+                scenario.onActivity(a -> {
+                    field(a, "firestoreHelper", new FirestoreHelper(db) {
+                        @Override public Task<Void> deleteOwnVoiceMemo(String id, String uid, String email) {
+                            return Tasks.forException(new java.io.IOException("Generated delete failure"));
+                        }
+                    });
+                    dialogControl(R.id.btn_delete_drop).performClick();
+                    dialogControl(android.R.id.button1).performClick();
+                });
+                until("Failed delete must keep its pin and restore retry", () -> ((Map<?, ?>) field(activity.get(), "voicePins")).containsKey(post.getId())
+                        && dialogControl(R.id.btn_delete_drop).isEnabled());
+                assertTrue(await(post.get(Source.SERVER)).exists());
+                scenario.onActivity(a -> {
+                    field(a, "firestoreHelper", helper);
+                    dialogControl(R.id.btn_delete_drop).performClick();
+                    dialogControl(android.R.id.button1).performClick();
+                });
+                until("Confirmed delete must remove exactly this pin", () -> !((Map<?, ?>) field(activity.get(), "voicePins")).containsKey(post.getId()));
+                assertFalse(await(reader.collection("voice_memos").document(post.getId()).get(Source.SERVER)).exists());
+            }
+            try (ActivityScenario<CampusMapActivity> scenario = ActivityScenario.launch(CampusMapActivity.class)) {
+                until("Fresh map listener must be active", () -> field(activity.get(), "voiceMemosRealtimeRegistration") != null);
+                assertFalse(await(db.collection("voice_memos").document(post.getId()).get(Source.SERVER)).exists());
+                scenario.onActivity(a -> assertFalse(((Map<?, ?>) field(a, "voicePins")).containsKey(post.getId())));
+            }
+        } finally {
+            application.unregisterActivityLifecycleCallbacks(callbacks);
+            deleteFixture(post); tone.delete();
+            await(auth.getCurrentUser().delete()); await(db.terminate()); await(reader.terminate()); app.delete(); readerApp.delete();
+        }
+    }
+
     /** Explicit phases allow a genuinely separate installation to download after the publisher is stopped. */
     @Test public void liveCloudAudioPhase() throws Exception {
         Bundle args = InstrumentationRegistry.getArguments();
@@ -443,8 +529,10 @@ public class CloudAudioPublishingTest {
                 assertTrue(downloaded.length() > 0);
                 playFile(downloaded);
                 downloaded.delete();
+            } else if ("absent".equals(phase)) {
+                assertFalse("Deletion must be visible to the other installation", await(post.get(Source.SERVER)).exists());
             } else if ("cleanup".equals(phase)) {
-                deleteFixture(post);
+                await(helper.deleteOwnVoiceMemo(post.getId(), owner, null));
                 assertFalse(await(post.get(Source.SERVER)).exists());
                 } else fail("Unknown phase " + phase);
         } finally { source.delete(); await(db.terminate()); app.delete(); }

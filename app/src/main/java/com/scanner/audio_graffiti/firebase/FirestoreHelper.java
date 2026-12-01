@@ -1,27 +1,41 @@
 package com.scanner.audio_graffiti.firebase;
 
 import android.util.Log;
+import android.content.Context;
 import com.google.android.gms.tasks.OnSuccessListener;
 import com.google.android.gms.tasks.Task;
+import com.google.android.gms.tasks.Tasks;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.EventListener;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.ListenerRegistration;
+import com.google.firebase.firestore.MetadataChanges;
 import com.google.firebase.firestore.QuerySnapshot;
 import com.scanner.audio_graffiti.database.entity.User;
+import com.scanner.audio_graffiti.CampusMapActivity;
 import com.scanner.audio_graffiti.database.entity.VoiceMemo;
 
+import java.io.File;
+import java.io.IOException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.HashMap;
 import java.util.Map;
 
 public class FirestoreHelper {
 
     private static final String TAG = "FirestoreHelper";
+    private static final int MAX_AUDIO_BYTES = 700_000;
+    private static final ExecutorService FILE_IO = Executors.newSingleThreadExecutor();
     private final FirebaseFirestore firestore;
 
     public FirestoreHelper() {
-        this.firestore = FirebaseFirestore.getInstance();
+        this(FirebaseFirestore.getInstance());
+    }
+
+    public FirestoreHelper(FirebaseFirestore firestore) {
+        this.firestore = firestore;
     }
 
     // Save or update User in Firestore 'users' collection using UID
@@ -116,9 +130,28 @@ public class FirestoreHelper {
                 .addOnFailureListener(e -> Log.e(TAG, "deleteUserFromFirestore error: " + e.getMessage()));
     }
 
-    // Save Voice Memo in Firestore 'voice_memos' collection
-    public DocumentReference saveVoiceMemoToFirestore(VoiceMemo memo, String ownerUid) {
-        if (ownerUid == null || ownerUid.isEmpty()) throw new IllegalArgumentException("A signed-in owner is required");
+    /** Preserve Bao's Base64 audio contract; acknowledge one bounded, retry-safe Firestore save. */
+    public Task<DocumentReference> publishVoiceMemo(File audio, VoiceMemo memo, String ownerUid) {
+        if (ownerUid == null || ownerUid.isEmpty()) return Tasks.forException(new IllegalArgumentException("Please sign in before posting."));
+        if (audio == null || !audio.isFile()) return Tasks.forException(new IOException("The recording is no longer available."));
+        DocumentReference post = firestore.collection("voice_memos").document(ownerUid + "-" + audio.getName());
+        return Tasks.call(FILE_IO, () -> {
+            long size = audio.length();
+            // Base64 expands by 4/3; leave room for metadata below Firestore's 1 MiB limit.
+            if (size == 0 || size > MAX_AUDIO_BYTES) throw new IOException("Recording is empty or too large. Please record again (60 seconds maximum).");
+            String encoded = CampusMapActivity.fileToBase64Audio(audio);
+            if (encoded.isEmpty()) throw new IOException("Recording could not be read. Your draft is still available.");
+            return encoded;
+        }).onSuccessTask(encoded -> {
+            memo.setAudioFileUrl(encoded);
+            return post.set(voiceMemoData(memo, ownerUid)).continueWith(task -> {
+                if (!task.isSuccessful()) throw task.getException();
+                return post;
+            });
+        });
+    }
+
+    private Map<String, Object> voiceMemoData(VoiceMemo memo, String ownerUid) {
         Map<String, Object> memoData = new HashMap<>();
         memoData.put("owner_uid", ownerUid);
         memoData.put("pin_id", memo.getUserId());
@@ -132,10 +165,21 @@ public class FirestoreHelper {
         memoData.put("author_email", memo.getAuthorEmail());
         memoData.put("create_at", memo.getCreateAt());
 
-        DocumentReference post = firestore.collection("voice_memos").document();
-        post.set(memoData)
-                .addOnFailureListener(e -> Log.e(TAG, "saveVoiceMemoToFirestore error: " + e.getMessage()));
-        return post;
+        return memoData;
+    }
+
+    /** Decode Bao's shared audio format off the UI thread, retaining legacy local playback. */
+    public Task<File> getVoiceMemoAudio(Context context, String source) {
+        if (source != null && (source.startsWith("data:audio/") || source.length() > 500)) {
+            return Tasks.call(FILE_IO, () -> {
+                File decoded = CampusMapActivity.base64AudioToFile(context, source);
+                if (decoded == null || decoded.length() == 0) throw new IOException("The shared recording could not be read.");
+                return decoded;
+            });
+        }
+        File local = source != null ? new File(source) : null;
+        return local != null && local.isFile() ? Tasks.forResult(local)
+                : Tasks.forException(new IOException("This recording is unavailable on this device."));
     }
 
     // Fetch all saved voice memos from Firestore 'voice_memos' collection
@@ -148,7 +192,7 @@ public class FirestoreHelper {
     // Real-Time Firebase Listener for voice_memos collection
     public ListenerRegistration listenToVoiceMemosRealtime(EventListener<QuerySnapshot> listener) {
         return firestore.collection("voice_memos")
-                .addSnapshotListener(listener);
+                .addSnapshotListener(MetadataChanges.INCLUDE, listener);
     }
 
     // Save Voice Reply / Comment to Cloud Firestore 'voice_replies' collection

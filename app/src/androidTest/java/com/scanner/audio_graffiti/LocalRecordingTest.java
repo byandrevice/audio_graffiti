@@ -154,7 +154,10 @@ public class LocalRecordingTest {
                     assertEquals(60, draft.get().getLong("duration"));
                     assertNull(field(sheet.get(), "recorder"));
                 });
-                long encodedMs = duration(new File(draft.get().getString("file")));
+                File encoded = new File(draft.get().getString("file"));
+                assertTrue("A full minute must fit the shared audio document", encoded.length() <= 700000);
+                long encodedMs = duration(encoded);
+                System.out.println("Minute fixture: " + encoded.length() + " raw bytes, " + encodedMs + " ms");
                 assertTrue("Actual encoded duration must be <= 60.5s, got " + encodedMs, encodedMs >= 59000 && encodedMs <= 60500);
             } finally { main(() -> { if (sheet.get() != null) sheet.get().dismiss(); }); }
         }

@@ -40,7 +40,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
 
-/** Local Auth emulator only; Firestore is offline. Never creates a live post or account. */
+/** Local Auth/Firestore emulators only; never creates a live post, like, reply or account. Run in its own instrumentation process. */
 @RunWith(AndroidJUnit4.class)
 @SdkSuppress(minSdkVersion = 29)
 public class PostIdentityTest {
@@ -99,6 +99,28 @@ public class PostIdentityTest {
         return file;
     }
 
+    private static void assertPlaying(ActivityScenario<CampusMapActivity> scenario, int expectedDuration) throws Exception {
+        CountDownLatch playing = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger measured = new java.util.concurrent.atomic.AtomicInteger();
+        scenario.onActivity(a -> {
+            android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+            long deadline = android.os.SystemClock.elapsedRealtime() + 5000;
+            handler.post(new Runnable() {
+                @Override public void run() {
+                    MediaPlayer player = (MediaPlayer) field(a, "dropPlayer");
+                    if (player != null && player.isPlaying()) {
+                        measured.set(player.getDuration());
+                        player.pause(); // Freeze the short fixture before ActivityScenario's idle wait can miss it.
+                        playing.countDown();
+                    } else if (android.os.SystemClock.elapsedRealtime() < deadline) handler.postDelayed(this, 20);
+                }
+            });
+            dialogView(R.id.btn_play_drop).performClick();
+        });
+        assertTrue("Selected clip must actually play", playing.await(8, TimeUnit.SECONDS));
+        assertEquals(expectedDuration, measured.get());
+    }
+
     @Test public void identicalTitlesKeepSeparateAudioRepliesLikesOwnershipAndTargets() throws Exception {
         for (String permission : new String[]{"android.permission.RECORD_AUDIO", "android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION"}) {
             android.os.ParcelFileDescriptor command = InstrumentationRegistry.getInstrumentation().getUiAutomation()
@@ -114,6 +136,7 @@ public class PostIdentityTest {
         FirebaseAuth auth = FirebaseAuth.getInstance(testApp);
         auth.useEmulator("10.0.2.2", 9095);
         FirebaseFirestore db = FirebaseFirestore.getInstance();
+        db.useEmulator("10.0.2.2", 8085); // Bao's new repository sync must remain local in this regression.
         Tasks.await(db.disableNetwork(), 10, TimeUnit.SECONDS);
         File firstClip = clip(1), secondClip = clip(2);
         String first = "identity-a-" + UUID.randomUUID(), second = "identity-b-" + UUID.randomUUID();
@@ -128,7 +151,7 @@ public class PostIdentityTest {
                 assertTrue("Map style must load", ready.await(45, TimeUnit.SECONDS));
                 scenario.onActivity(a -> {
                     setField(a, "mAuth", auth); // Test-only account; preserve the app's existing signed-in user.
-                    setField(a, "isDevSimMode", true); // Keep the fixture's proximity position stable.
+                    call(a, "stopGpsUpdates"); // Freeze proximity without enabling Bao's explicit developer-delete override.
                     LatLng position = (LatLng) field(a, "currentSimulatedTarget");
                     call(a, "addVoicePinMarker", first, uid, position, title, "First post", firstClip.getAbsolutePath());
                     call(a, "addVoicePinMarker", second, uid, position, title, "Second post", secondClip.getAbsolutePath());
@@ -145,12 +168,7 @@ public class PostIdentityTest {
                 main(() -> {
                     assertEquals(View.VISIBLE, dialogView(R.id.btn_delete_drop).getVisibility());
                 });
-                scenario.onActivity(a -> {
-                    assertEquals("PLAY", ((TextView) dialogView(R.id.btn_play_drop)).getText().toString());
-                    dialogView(R.id.btn_play_drop).performClick();
-                    assertNotNull("First clip must actually play", field(a, "dropPlayer"));
-                    assertEquals(1000, ((MediaPlayer) field(a, "dropPlayer")).getDuration());
-                });
+                assertPlaying(scenario, 1000);
                 main(() -> dialogView(R.id.btn_reply_drop).performClick());
                 main(() -> {
                     assertEquals(title, ((TextView) dialogView(R.id.memo_title)).getText().toString());
@@ -173,11 +191,7 @@ public class PostIdentityTest {
                     Map<?, ?> pins = (Map<?, ?>) field(a, "voicePins");
                     call(a, "showDropCalloutSheet", pins.get(second));
                 });
-                scenario.onActivity(a -> {
-                    dialogView(R.id.btn_play_drop).performClick();
-                    assertNotNull("Second clip must actually play", field(a, "dropPlayer"));
-                    assertEquals(2000, ((MediaPlayer) field(a, "dropPlayer")).getDuration());
-                });
+                assertPlaying(scenario, 2000);
                 main(() -> dialogView(R.id.btn_report_drop).performClick());
                 main(() -> {
                     boolean found = false;

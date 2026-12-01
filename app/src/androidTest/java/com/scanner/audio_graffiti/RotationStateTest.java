@@ -55,7 +55,7 @@ public class RotationStateTest {
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
     }
 
-    private static void screenshot(String name) throws Exception {
+    static void screenshot(String name) throws Exception {
         File directory = InstrumentationRegistry.getInstrumentation().getTargetContext().getExternalFilesDir("rotation-evidence");
         assertNotNull(directory);
         android.graphics.Bitmap bitmap = InstrumentationRegistry.getInstrumentation().getUiAutomation().takeScreenshot();
@@ -66,7 +66,7 @@ public class RotationStateTest {
         bitmap.recycle();
     }
 
-    private static void reveal(int id) {
+    static void reveal(int id) {
         main(() -> {
             View view = dialogView(id);
             view.requestRectangleOnScreen(new android.graphics.Rect(0, 0, view.getWidth(), view.getHeight()), true);
@@ -107,7 +107,7 @@ public class RotationStateTest {
         throw new AssertionError("Missing dialog input");
     }
 
-    private static <A extends Activity> void rotate(ActivityScenario<A> scenario, boolean landscape) {
+    static <A extends Activity> void rotate(ActivityScenario<A> scenario, boolean landscape) {
         int requested = landscape ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
         int expected = landscape ? Configuration.ORIENTATION_LANDSCAPE : Configuration.ORIENTATION_PORTRAIT;
         scenario.onActivity(a -> a.setRequestedOrientation(requested));
@@ -117,6 +117,13 @@ public class RotationStateTest {
             scenario.onActivity(a -> orientation.set(a.getResources().getConfiguration().orientation));
             if (orientation.get() == expected) {
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                if ("true".equals(InstrumentationRegistry.getArguments().getString("captureVisuals"))) {
+                    AtomicReference<String> screen = new AtomicReference<>();
+                    scenario.onActivity(a -> screen.set(a.getClass().getSimpleName()));
+                    SystemClock.sleep(300); // Let the orientation transition settle before visual inspection.
+                    try { screenshot(screen.get() + (landscape ? "-landscape" : "-portrait")); }
+                    catch (Exception e) { throw new AssertionError("Could not capture visual evidence", e); }
+                }
                 return;
             }
             SystemClock.sleep(100);
@@ -124,7 +131,7 @@ public class RotationStateTest {
         fail("Orientation did not change");
     }
 
-    private static MapLibreMap map(ActivityScenario<CampusMapActivity> scenario) throws Exception {
+    static MapLibreMap map(ActivityScenario<CampusMapActivity> scenario) throws Exception {
         CountDownLatch ready = new CountDownLatch(1);
         AtomicReference<MapLibreMap> result = new AtomicReference<>();
         scenario.onActivity(a -> {
@@ -141,6 +148,8 @@ public class RotationStateTest {
         try (ActivityScenario<CampusMapActivity> scenario = ActivityScenario.launch(CampusMapActivity.class)) {
             rotate(scenario, false);
             MapLibreMap initial = map(scenario);
+            SystemClock.sleep(2000);
+            screenshot("map-portrait");
             scenario.onActivity(a -> {
                 initial.moveCamera(CameraUpdateFactory.newLatLngZoom(new LatLng(28.6045, -81.1985), 17));
                 ((EditText) a.findViewById(R.id.search_input)).setText("Library draft");
@@ -276,6 +285,7 @@ public class RotationStateTest {
             rotate(scenario, false);
             main(() -> assertEquals(timer.get(), ((TextView) dialogView(R.id.recorder_clock)).getText().toString()));
             reveal(R.id.recorder_play);
+            screenshot("recording-review-portrait");
             main(() -> dialogView(R.id.recorder_play).performClick());
             main(() -> assertEquals("Pause", ((TextView) dialogView(R.id.recorder_play)).getText().toString()));
             main(() -> dialogView(R.id.btn_cancel_recording).performClick());

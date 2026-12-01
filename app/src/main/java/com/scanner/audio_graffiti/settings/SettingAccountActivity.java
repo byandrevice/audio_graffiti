@@ -56,6 +56,11 @@ public class SettingAccountActivity extends AppCompatActivity {
     private FirebaseAuth mAuth;
     private FirestoreHelper firestoreHelper;
     private boolean restoredForm = false;
+    private AlertDialog passwordDialog;
+    private EditText newPasswordField;
+    private EditText confirmPasswordField;
+    private String restoredPassword;
+    private String restoredConfirmation;
 
     // Gallery / Photo Picker Launcher for Avatar selection
     private final ActivityResultLauncher<String> avatarPickerLauncher = registerForActivityResult(
@@ -86,6 +91,11 @@ public class SettingAccountActivity extends AppCompatActivity {
         }
 
         loadAccountData();
+        if (savedInstanceState != null && savedInstanceState.getBoolean("password_dialog")) {
+            restoredPassword = savedInstanceState.getString("password_draft", "");
+            restoredConfirmation = savedInstanceState.getString("password_confirmation", "");
+            getWindow().getDecorView().post(this::showChangePasswordDialog);
+        }
 
         // Circular Back Button -> Returns to Settings main screen
         View backButton = findViewById(R.id.back_button_card);
@@ -133,6 +143,11 @@ public class SettingAccountActivity extends AppCompatActivity {
         boolean dirty = (userNameEdit != null && userNameEdit.getText().length() > 0)
                 || (emailEdit != null && emailEdit.getText().length() > 0);
         outState.putBoolean("account_form_dirty", dirty);
+        if (passwordDialog != null && passwordDialog.isShowing()) {
+            outState.putBoolean("password_dialog", true);
+            outState.putString("password_draft", newPasswordField.getText().toString());
+            outState.putString("password_confirmation", confirmPasswordField.getText().toString());
+        }
         super.onSaveInstanceState(outState);
     }
 
@@ -330,6 +345,13 @@ public class SettingAccountActivity extends AppCompatActivity {
                 .setNegativeButton("Cancel", (dialogInterface, i) -> dialogInterface.dismiss())
                 .create();
 
+        newPasswordField = newPasswordInput;
+        confirmPasswordField = confirmPasswordInput;
+        if (restoredPassword != null) newPasswordInput.setText(restoredPassword);
+        if (restoredConfirmation != null) confirmPasswordInput.setText(restoredConfirmation);
+        restoredPassword = null;
+        restoredConfirmation = null;
+        passwordDialog = dialog;
         dialog.show();
 
         // Custom listener so dialog stays open on validation error
@@ -399,4 +421,11 @@ public class SettingAccountActivity extends AppCompatActivity {
         startActivity(intent);
         finish();
     }
+
+    @Override
+    protected void onDestroy() {
+        if (passwordDialog != null) passwordDialog.dismiss();
+        super.onDestroy();
+    }
+
 }

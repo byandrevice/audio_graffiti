@@ -1,0 +1,12 @@
+// Local demo-project fixture only: exercise a rejected audio/metadata save. Never deploy.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /voice_memos/{postId} {
+      allow read, delete: if true;
+      allow create, update: if request.resource.data.owner_uid != 'reject-audio-test';
+    }
+    match /voice_replies/{replyId} { allow read, write: if true; }
+    match /voice_likes/{dropId} { allow read, write: if true; }
+  }
+}

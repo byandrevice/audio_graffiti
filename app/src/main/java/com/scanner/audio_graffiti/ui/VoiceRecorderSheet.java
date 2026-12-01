@@ -43,6 +43,7 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
     private boolean recording;
     private long durationSeconds;
     private boolean posted;
+    private boolean publishing;
     private boolean keepDraft;
     private boolean interruptedByLifecycle;
     private OnVoiceDropPostedListener postListener;
@@ -95,7 +96,7 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
         // "POST VOICE DROP" Button Click Listener -> Triggers map pin placement
         if (sendButton != null) {
             sendButton.setOnClickListener(view -> {
-                if (recording || output == null || !output.isFile()) return;
+                if (recording || publishing || output == null || !output.isFile()) return;
                 if (VoiceRecorderSheet.this.postListener != null) {
                     if (!VoiceRecorderSheet.this.postListener.onVoiceDropPosted(output, durationSeconds)) return;
                     posted = true;
@@ -110,8 +111,28 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
         setOnDismissListener(dialog -> {
             stopCapture();
             releasePlayer();
-            if (!posted && !keepDraft && output != null) output.delete();
+            if (!posted && !keepDraft && !publishing && output != null) output.delete();
         });
+    }
+
+    /** Keep the reviewed file available until the cloud write is acknowledged. */
+    public void showPublishingState(boolean busy, String error) {
+        publishing = busy;
+        setCancelable(!busy);
+        if (cancelButton != null) cancelButton.setEnabled(!busy);
+        if (sendButton != null) {
+            sendButton.setEnabled(!busy);
+            sendButton.setText(busy ? "POSTING…" : "POST VOICE DROP");
+        }
+        if (message != null) message.setText(busy ? "Publishing your recording…"
+                : error != null ? error : "Your recording is ready to post.");
+    }
+
+    public void completePublishing() {
+        publishing = false;
+        posted = true;
+        if (output != null) output.delete(); // The shared copy is now confirmed.
+        dismiss();
     }
 
     public void setOnVoiceDropPostedListener(OnVoiceDropPostedListener listener) {
@@ -129,7 +150,8 @@ public final class VoiceRecorderSheet extends BottomSheetDialog {
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
             recorder.setMaxDuration(60_000);
             recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-            recorder.setAudioEncodingBitRate(128000);
+            recorder.setAudioEncodingBitRate(64000);
+            recorder.setAudioChannels(1);
             recorder.setAudioSamplingRate(44100);
             recorder.setOutputFile(output.getAbsolutePath());
             recorder.setOnErrorListener((source, what, extra) -> recordingFailed(R.string.campus_recording_error));

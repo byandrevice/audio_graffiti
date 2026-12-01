@@ -42,7 +42,6 @@ import androidx.core.graphics.drawable.DrawableCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowCompat;
-
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.request.target.CustomTarget;
 import com.bumptech.glide.request.transition.Transition;
@@ -62,7 +61,6 @@ import com.scanner.audio_graffiti.ui.RecordingWaveformView;
 import com.scanner.audio_graffiti.ui.ThemeUtils;
 import com.scanner.audio_graffiti.ui.VoiceCommentsSheet;
 import com.scanner.audio_graffiti.ui.VoiceRecorderSheet;
-
 import org.maplibre.android.MapLibre;
 import org.maplibre.android.annotations.Icon;
 import org.maplibre.android.annotations.IconFactory;
@@ -75,7 +73,6 @@ import org.maplibre.android.maps.MapView;
 import org.maplibre.android.maps.MapLibreMap;
 import org.maplibre.android.maps.OnMapReadyCallback;
 import org.maplibre.android.maps.Style;
-
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -83,6 +80,10 @@ import java.io.FileOutputStream;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import androidx.lifecycle.ViewModelProvider;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
+import com.google.firebase.firestore.MetadataChanges;
 
 /**
  * Main Campus Map Activity using MapLibre Native SDK (Free 60fps Vector Maps for UCF Campus).
@@ -120,6 +121,8 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     private MapLibreMap mapLibreMap;
     private CampusMapPanel fallbackCampusMapPanel;
     private VoiceRecorderSheet recorderSheet;
+    private VoicePublishViewModel voicePublisher;
+    private CameraPosition restoredCamera;
     private MediaPlayer dropPlayer;
     private FirestoreHelper firestoreHelper;
     private FirebaseAuth mAuth;
@@ -140,7 +143,21 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
 
     private LatLng currentSimulatedTarget = UCF_STUDENT_UNION;
     private boolean isDevSimMode = false;
-    private final Map<String, String> pinAudioPaths = new HashMap<>();
+    private static final class VoicePin {
+        final String id;
+        final String ownerUid;
+        final String audioPath;
+        final Marker marker;
+
+        VoicePin(String id, String ownerUid, String audioPath, Marker marker) {
+            this.id = id;
+            this.ownerUid = ownerUid;
+            this.audioPath = audioPath;
+            this.marker = marker;
+        }
+    }
+
+    private final Map<String, VoicePin> voicePins = new HashMap<>();
     private final Map<String, Icon> buildingIconCache = new HashMap<>();
     private final Map<String, Marker> buildingMarkerObjects = new HashMap<>();
     private final Map<String, LatLng> ucfBuildingCoordinatesMap = new HashMap<>();
@@ -206,19 +223,11 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     protected void onCreate(Bundle state) {
         super.onCreate(state);
 
-        // Restore map camera & target position if activity was recreated
         if (state != null) {
-            double lat = state.getDouble("campus_lat", UCF_STUDENT_UNION.getLatitude());
-            double lng = state.getDouble("campus_lng", UCF_STUDENT_UNION.getLongitude());
-            currentSimulatedTarget = new LatLng(lat, lng);
-            isDevSimMode = state.getBoolean("campus_dev_sim", false);
-            recordingReplyTo = state.getString("recorder_reply_to", null);
-            recordingParentId = state.getString("recorder_parent_id", null);
-
-            Bundle recorderDraft = state.getBundle("recorder_draft");
-            if (recorderDraft != null) {
-                openRecorder(recordingReplyTo, recordingParentId, recorderDraft);
-            }
+            restoredCamera = state.getParcelable("campus_camera");
+            currentSimulatedTarget = new LatLng(state.getDouble("campus_lat", UCF_STUDENT_UNION.getLatitude()),
+                    state.getDouble("campus_lng", UCF_STUDENT_UNION.getLongitude()));
+            isDevSimMode = state.getBoolean("campus_dev_sim");
         }
 
         // Initialize MapLibre BEFORE layout inflation
@@ -231,6 +240,8 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
 
         mAuth = FirebaseAuth.getInstance();
         firestoreHelper = new FirestoreHelper();
+        voicePublisher = new ViewModelProvider(this).get(VoicePublishViewModel.class);
+        voicePublisher.getState().observe(this, this::renderPublishingState);
 
         View root = findViewById(R.id.main);
         int gutter = getResources().getDimensionPixelSize(R.dimen.campus_gutter);
@@ -319,6 +330,13 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                 }
             });
         }
+
+        if (state != null && state.getBundle("recorder_draft") != null) {
+            Bundle draft = state.getBundle("recorder_draft");
+            String replyTo = state.getString("recorder_reply_to");
+            String parentId = state.getString("recorder_parent_id");
+            root.post(() -> openRecorder(replyTo, parentId, draft));
+        }
     }
 
     private void updateLiveUserMarker(LatLng latLng) {
@@ -394,8 +412,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
 
                     Toast.makeText(this, "🔍 Found matching voice drop: " + title, Toast.LENGTH_LONG).show();
 
-                    String audioPath = pinAudioPaths.get(title);
-                    showDropCalloutSheet(title, marker.getSnippet(), audioPath, marker.getPosition());
+                    showDropCalloutSheet(findVoicePin(marker));
                     return;
                 }
             }
@@ -506,7 +523,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     private void generateTestVoiceDropAtSimLocation() {
         String title = "Drop by Dev Tester (dev@ucf.edu)";
         String snippet = "Length: 0:15 • UCF Campus";
-        addVoicePinMarker(currentSimulatedTarget, title, snippet, null);
+        addVoicePinMarker("dev-" + java.util.UUID.randomUUID(), null, currentSimulatedTarget, title, snippet, null);
         Toast.makeText(this, "📌 Test Voice Drop pinned at current simulated location!", Toast.LENGTH_SHORT).show();
     }
 
@@ -682,6 +699,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         // Fetch avatar photo Base64 / URL from Cloud Firestore so it stays synced across sessions & devices!
         if (currentUser != null && firestoreHelper != null) {
             firestoreHelper.getUserFromFirestore(currentUser.getUid(), documentSnapshot -> {
+                if (isFinishing() || isDestroyed()) return;
                 if (documentSnapshot.exists()) {
                     String firestoreAvatar = documentSnapshot.getString("avatar_url");
                     if (!TextUtils.isEmpty(firestoreAvatar)) {
@@ -720,12 +738,16 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         mapLibreMap.getUiSettings().setRotateGesturesEnabled(true);
         mapLibreMap.getUiSettings().setTiltGesturesEnabled(true);
 
+        // Hide MapLibre Logo and Attribution
+        mapLibreMap.getUiSettings().setLogoEnabled(false);
+        mapLibreMap.getUiSettings().setAttributionEnabled(false);
+
         // Load Free Vector Street Map Style (CARTO Voyager / OpenStreetMap)
         String mapStyleUrl = "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json";
 
         mapLibreMap.setStyle(new Style.Builder().fromUri(mapStyleUrl), style -> {
             // Center map camera on UCF Student Union
-            mapLibreMap.moveCamera(CameraUpdateFactory.newCameraPosition(
+            mapLibreMap.moveCamera(CameraUpdateFactory.newCameraPosition(restoredCamera != null ? restoredCamera :
                     new CameraPosition.Builder()
                             .target(UCF_STUDENT_UNION)
                             .zoom(15.8)
@@ -735,9 +757,9 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
             addBuildingNameLabels();
 
             // Add Default UCF Voice Drop Pins with Author Names
-            addVoicePinMarker(UCF_STUDENT_UNION, "Drop by Alex Knight (alex@ucf.edu)", "Length: 1:24 • Student Union", null);
-            addVoicePinMarker(UCF_LIBRARY, "Drop by Sarah Knight (sarah@ucf.edu)", "Length: 0:45 • John C. Hitt Library", null);
-            addVoicePinMarker(UCF_MEMORY_MALL, "Drop by Marcus UCF (marcus@ucf.edu)", "Length: 2:10 • Memory Mall", null);
+            addVoicePinMarker("sample-union", null, UCF_STUDENT_UNION, "Drop by Alex Knight (alex@ucf.edu)", "Length: 1:24 • Student Union", null);
+            addVoicePinMarker("sample-library", null, UCF_LIBRARY, "Drop by Sarah Knight (sarah@ucf.edu)", "Length: 0:45 • John C. Hitt Library", null);
+            addVoicePinMarker("sample-memory-mall", null, UCF_MEMORY_MALL, "Drop by Marcus UCF (marcus@ucf.edu)", "Length: 2:10 • Memory Mall", null);
 
             // Real-Time Firebase Listener using addSnapshotListener!
             loadVoiceDropsFromFirestoreRealtime();
@@ -776,8 +798,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                     return true;
                 }
 
-                String audioPath = pinAudioPaths.get(title);
-                showDropCalloutSheet(title, marker.getSnippet(), audioPath, marker.getPosition());
+                showDropCalloutSheet(findVoicePin(marker));
                 return true;
             });
 
@@ -786,7 +807,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                 if (isDevSimMode) {
                     currentSimulatedTarget = latLng;
                     mapLibreMap.animateCamera(CameraUpdateFactory.newLatLng(latLng));
-                    Toast.makeText(this, "Simulated position: " + String.format(java.util.Locale.US, "%.4f, %.4f", latLng.getLatitude(), latLng.getLongitude()), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Simulated position: " + String.format(Locale.US, "%.4f, %.4f", latLng.getLatitude(), latLng.getLongitude()), Toast.LENGTH_SHORT).show();
                 }
                 return true;
             });
@@ -794,7 +815,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     }
 
     private void loadVoiceDropsFromFirestoreRealtime() {
-        if (firestoreHelper == null) return;
+        if (firestoreHelper == null || voiceMemosRealtimeRegistration != null) return;
 
         voiceMemosRealtimeRegistration = firestoreHelper.listenToVoiceMemosRealtime((queryDocumentSnapshots, error) -> {
             if (error != null) {
@@ -803,8 +824,14 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
             }
 
             if (queryDocumentSnapshots != null) {
-                for (DocumentChange change : queryDocumentSnapshots.getDocumentChanges()) {
+                for (DocumentChange change : queryDocumentSnapshots.getDocumentChanges(MetadataChanges.INCLUDE)) {
                     DocumentSnapshot doc = change.getDocument();
+                    if (change.getType() == DocumentChange.Type.REMOVED) {
+                        removeVoicePin(doc.getId());
+                        continue;
+                    }
+                    // A local pending batch is not yet a published pin.
+                    if (doc.getMetadata().hasPendingWrites()) continue;
                     Double lat = doc.getDouble("latitude");
                     Double lng = doc.getDouble("longitude");
                     String locName = doc.getString("location_name");
@@ -822,47 +849,38 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                         String title = "Drop by " + name + " (" + email + ")";
                         String snippet = "Length: " + dur + "s • " + (locName != null ? locName : "UCF Campus");
 
-                        addVoicePinMarker(pos, title, snippet, audioUrl);
+                        addVoicePinMarker(doc.getId(), doc.getString("owner_uid"), pos, title, snippet, audioUrl);
                     }
                 }
             }
         });
     }
 
-    private void addVoicePinMarker(LatLng position, String title, String snippet, String filePath) {
-        if (mapLibreMap == null || title == null) return;
+    private void addVoicePinMarker(String postId, String ownerUid, LatLng position, String title, String snippet, String filePath) {
+        if (mapLibreMap == null || postId == null || title == null) return;
 
-        // Hide voice drops from blocked accounts!
-        if (BlockRepository.isUserBlocked(this, title)) {
-            Log.d(TAG, "Voice drop hidden because user is blocked: " + title);
+        if (BlockRepository.isUserBlocked(this, title) || VoiceDropRepository.isDropExpired(this, postId)) {
+            removeVoicePin(postId);
             return;
         }
 
-        // Auto-delete expired voice drops (over 24 hours + bonus hours for likes)
-        if (VoiceDropRepository.isDropExpired(this, title)) {
-            Log.d(TAG, "Voice drop expired and auto-deleted: " + title);
-            return;
-        }
-
-        long hoursLeft = VoiceDropRepository.getRemainingHours(this, title);
+        long hoursLeft = VoiceDropRepository.getRemainingHours(this, postId);
         String expirationNote = " • ⏳ " + (hoursLeft > 0 ? hoursLeft + "h left" : "<1h left");
         String fullSnippet = (snippet != null ? snippet : "UCF Campus") + expirationNote;
-
-        if (filePath != null) {
-            pinAudioPaths.put(title, filePath);
+        VoicePin previous = voicePins.get(postId);
+        Marker marker;
+        if (previous != null) {
+            marker = previous.marker;
+            marker.setPosition(position);
+            marker.setTitle(title);
+            marker.setSnippet(fullSnippet);
+        } else {
+            MarkerOptions options = new MarkerOptions().position(position).title(title).snippet(fullSnippet);
+            Icon customIcon = getCustomVoicePinIcon();
+            if (customIcon != null) options.setIcon(customIcon);
+            marker = mapLibreMap.addMarker(options);
         }
-
-        MarkerOptions options = new MarkerOptions()
-                .position(position)
-                .title(title)
-                .snippet(fullSnippet);
-
-        Icon customIcon = getCustomVoicePinIcon();
-        if (customIcon != null) {
-            options.setIcon(customIcon);
-        }
-
-        Marker marker = mapLibreMap.addMarker(options);
+        voicePins.put(postId, new VoicePin(postId, ownerUid, filePath, marker));
         loadAvatarForMarker(marker, extractEmailFromTitle(title));
     }
 
@@ -942,6 +960,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     }
 
     private void loadBitmapIntoMarker(Marker marker, File file) {
+        if (isFinishing() || isDestroyed()) return; // A profile callback can outlive rotation.
         Glide.with(this)
                 .asBitmap()
                 .load(file)
@@ -963,6 +982,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     }
 
     private void loadBitmapUrlIntoMarker(Marker marker, String url) {
+        if (isFinishing() || isDestroyed()) return; // A profile callback can outlive rotation.
         if (url == null) return;
 
         Object imageModel = url;
@@ -1026,41 +1046,22 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
 
     private void showTrendingVoiceDrop() {
         if (mapLibreMap == null) return;
-
-        // Find drop pin with highest likes count
-        String topDropTitle = null;
+        VoicePin topDrop = null;
         int maxLikes = -1;
-
-        for (Marker marker : mapLibreMap.getMarkers()) {
-            String title = marker.getTitle();
-            if (title != null && !title.startsWith("🏛️") && !title.startsWith("📚") && !title.startsWith("🌲")) {
-                int likes = VoiceDropRepository.getLikes(this, title);
-                if (likes >= maxLikes) {
-                    maxLikes = likes;
-                    topDropTitle = title;
-                }
+        for (VoicePin pin : voicePins.values()) {
+            int likes = VoiceDropRepository.getLikes(this, pin.id);
+            if (likes >= maxLikes) {
+                maxLikes = likes;
+                topDrop = pin;
             }
         }
-
-        if (topDropTitle != null) {
-            for (Marker marker : mapLibreMap.getMarkers()) {
-                if (topDropTitle.equals(marker.getTitle())) {
-                    mapLibreMap.animateCamera(CameraUpdateFactory.newCameraPosition(
-                            new CameraPosition.Builder()
-                                    .target(marker.getPosition())
-                                    .zoom(16.5)
-                                    .build()));
-
-                    Toast.makeText(this, "🔥 Showing #1 top-trending voice drop on campus! (" + (maxLikes > 0 ? maxLikes : 1) + " ❤️ Likes)", Toast.LENGTH_LONG).show();
-
-                    String audioPath = pinAudioPaths.get(topDropTitle);
-                    showDropCalloutSheet(topDropTitle, marker.getSnippet(), audioPath, marker.getPosition());
-                    return;
-                }
-            }
+        if (topDrop != null) {
+            mapLibreMap.animateCamera(CameraUpdateFactory.newLatLngZoom(topDrop.marker.getPosition(), 16.5));
+            Toast.makeText(this, "🔥 Showing #1 top-trending voice drop on campus! (" + (maxLikes > 0 ? maxLikes : 1) + " ❤️ Likes)", Toast.LENGTH_LONG).show();
+            showDropCalloutSheet(topDrop);
+        } else {
+            moveCameraTo(UCF_STUDENT_UNION, "Student Union (#1 Popular Spot)");
         }
-
-        moveCameraTo(UCF_STUDENT_UNION, "Student Union (#1 Popular Spot)");
     }
 
     private void moveCameraTo(LatLng target, String label) {
@@ -1142,6 +1143,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
             Toast.makeText(this, "Please sign in before recording a voice drop.", Toast.LENGTH_LONG).show();
             return;
         }
+        if (draft == null && !voicePublisher.getState().getValue().busy) voicePublisher.clearResult();
         recordingReplyTo = replyToUsername;
         recordingParentId = parentDropId;
 
@@ -1175,20 +1177,20 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
 
             String durationStr = String.format(Locale.US, "%d:%02d", durationSeconds / 60, durationSeconds % 60);
 
-            // Convert local audio file to Base64 String for Cloud Database persistence!
-            String base64Audio = fileToBase64Audio(audioFile);
-            String audioUrlToSave = !TextUtils.isEmpty(base64Audio) ? base64Audio : (audioFile != null ? audioFile.getAbsolutePath() : "");
-
             if (parentDropId != null && !parentDropId.isEmpty()) {
-                // Save Voice Reply with Replier Name, Email & Base64 Audio String
-                String replyAuthorFormatted = authorName + " (" + authorEmail + ")";
+                // Preserve Bao's cross-device reply format and author metadata.
+                String replyAudio = fileToBase64Audio(audioFile);
+                if (TextUtils.isEmpty(replyAudio)) {
+                    Toast.makeText(this, "Could not read the recording. Your draft is still available.", Toast.LENGTH_LONG).show();
+                    return false;
+                }
                 VoiceCommentsSheet.CommentItem commentItem = new VoiceCommentsSheet.CommentItem(
-                        replyAuthorFormatted,
+                        authorName + " (" + authorEmail + ")",
                         System.currentTimeMillis(),
                         durationStr,
                         replyToUsername != null ? "@" + replyToUsername : null,
                         0,
-                        audioUrlToSave
+                        replyAudio
                 );
                 VoiceDropRepository.addComment(CampusMapActivity.this, parentDropId, commentItem);
 
@@ -1203,50 +1205,23 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                 Toast.makeText(CampusMapActivity.this, "🎉 Voice response posted!", Toast.LENGTH_SHORT).show();
 
                 // Re-open comments sheet so student sees their posted reply immediately!
-                showCommentsSheet(parentDropId, parentDropId, "UCF Campus");
+                VoicePin parent = voicePins.get(parentDropId);
+                showCommentsSheet(parentDropId, parent != null ? parent.marker.getTitle() : "Voice drop", "UCF Campus");
             } else {
-                // Post Main Voice Drop Pin with Author Name & Email Title!
-                String dropTitle = "Drop by " + authorName + " (" + authorEmail + ")";
-                String snippet = "Length: " + durationSeconds + "s • UCF Campus";
-
-                // Add marker pin to MapLibre Map
-                addVoicePinMarker(currentSimulatedTarget, dropTitle, snippet, audioUrlToSave);
-
-                // Save VoiceMemo record to Cloud Firestore with Author Name & Email!
-                try {
-                    int userId = currentUser != null ? currentUser.getUid().hashCode() : 1;
-                    VoiceMemo memo = new VoiceMemo(
-                            userId,
-                            currentSimulatedTarget.getLatitude(),
-                            currentSimulatedTarget.getLongitude(),
-                            "UCF Campus",
-                            audioUrlToSave,
-                            (int) durationSeconds,
-                            isAnon,
-                            authorName,
-                            authorEmail,
-                            "ACTIVE",
-                            String.valueOf(System.currentTimeMillis() + 86400000L),
-                            String.valueOf(System.currentTimeMillis())
-                    );
-                    firestoreHelper.saveVoiceMemoToFirestore(memo, currentUser.getUid());
-                } catch (Exception e) {
-                    Log.e(TAG, "Error saving VoiceMemo to Firestore", e);
+                ConnectivityManager connectivity = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                NetworkCapabilities network = connectivity.getNetworkCapabilities(connectivity.getActiveNetwork());
+                if (network == null || !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                    recorderSheet.showPublishingState(false, "You're offline. Reconnect and tap Post again. Your draft is still available.");
+                    return false;
                 }
-
-                if (mapLibreMap != null) {
-                    mapLibreMap.animateCamera(CameraUpdateFactory.newLatLngZoom(currentSimulatedTarget, 16.5));
-                }
-
-                // Trigger Live System Notification for New Voice Drop
-                NotificationHelper.sendLiveNotification(
-                        CampusMapActivity.this,
-                        "🎧 New UCF Voice Drop Nearby!",
-                        authorName + " pinned a new voice drop on campus!",
-                        "notify_nearby"
-                );
-
-                Toast.makeText(CampusMapActivity.this, "🎉 New Voice Drop pinned to map by " + authorName + "!", Toast.LENGTH_LONG).show();
+                VoiceMemo memo = new VoiceMemo(
+                        currentUser.getUid().hashCode(),
+                        currentSimulatedTarget.getLatitude(), currentSimulatedTarget.getLongitude(),
+                        "UCF Campus", "", (int) durationSeconds, isAnon, authorName, authorEmail,
+                        "ACTIVE", String.valueOf(System.currentTimeMillis() + 86400000L),
+                        String.valueOf(System.currentTimeMillis()));
+                voicePublisher.publish(firestoreHelper, audioFile, memo, currentUser.getUid());
+                return false; // The sheet stays open until Firebase acknowledges both audio and metadata.
             }
             return true;
         });
@@ -1258,6 +1233,9 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         }
         recorderSheet.show();
         if (draft == null) recorderSheet.beginRecording();
+        if (draft != null && (parentDropId == null || parentDropId.isEmpty())) {
+            renderPublishingState(voicePublisher.getState().getValue());
+        }
     }
 
     private void startWaveformAnimation(RecordingWaveformView waveformView) {
@@ -1287,7 +1265,12 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         }
     }
 
-    private void showDropCalloutSheet(String title, String description, String audioFilePath, LatLng pinLatLng) {
+    private void showDropCalloutSheet(VoicePin pin) {
+        if (pin == null) return;
+        String title = pin.marker.getTitle();
+        String description = pin.marker.getSnippet();
+        String audioFilePath = pin.audioPath;
+        LatLng pinLatLng = pin.marker.getPosition();
         BottomSheetDialog sheet = new BottomSheetDialog(this);
         sheet.setContentView(R.layout.campus_map_sheet);
 
@@ -1308,18 +1291,8 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
             });
         }
 
-        // Check if current user is the owner of this voice drop!
         FirebaseUser currentUser = mAuth.getCurrentUser();
-        boolean isMyDrop = false;
-
-        if (currentUser != null && title != null) {
-            String userEmail = currentUser.getEmail();
-            String userName = currentUser.getDisplayName();
-            if ((userEmail != null && !userEmail.isEmpty() && title.contains(userEmail)) ||
-                (userName != null && !userName.isEmpty() && title.contains(userName))) {
-                isMyDrop = true;
-            }
-        }
+        boolean isMyDrop = currentUser != null && currentUser.getUid().equals(pin.ownerUid);
 
         // Calculate 50m Geofence Distance!
         float distanceMeters = 0.0f;
@@ -1333,8 +1306,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                     results
             );
             distanceMeters = results[0];
-            // Voice drop owners bypass 50m geofence and unlock from anywhere!
-            isUnlocked = isMyDrop || (distanceMeters <= 50.0f);
+            isUnlocked = isMyDrop || distanceMeters <= 50.0f; // Preserve Bao's owner exemption.
         }
 
         if (descTv != null) {
@@ -1371,42 +1343,60 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                         stopWaveformAnimation();
                         Toast.makeText(CampusMapActivity.this, "Playback paused", Toast.LENGTH_SHORT).show();
                     } else {
-                        try {
-                            if (dropPlayer == null) {
-                                dropPlayer = new MediaPlayer();
-                                File playFile = null;
-                                if (!TextUtils.isEmpty(audioFilePath)) {
-                                    if (audioFilePath.startsWith("data:audio/") || audioFilePath.length() > 500) {
-                                        playFile = base64AudioToFile(CampusMapActivity.this, audioFilePath);
-                                    } else {
-                                        playFile = new File(audioFilePath);
-                                    }
-                                }
-
-                                if (playFile != null && playFile.exists()) {
-                                    dropPlayer.setDataSource(playFile.getAbsolutePath());
-                                } else {
-                                    Toast.makeText(CampusMapActivity.this, "Playing sample audio drop...", Toast.LENGTH_SHORT).show();
-                                    startWaveformAnimation(playbackWaveform);
-                                    return;
-                                }
-                                dropPlayer.prepare();
-                                dropPlayer.setOnCompletionListener(mp -> {
-                                    playBtn.setText("PLAY");
-                                    stopWaveformAnimation();
-                                    releaseDropPlayer();
-                                });
-                            }
+                        if (dropPlayer != null) {
                             dropPlayer.start();
                             playBtn.setText("PAUSE");
                             startWaveformAnimation(playbackWaveform);
-                            Toast.makeText(CampusMapActivity.this, "Playing audio drop...", Toast.LENGTH_SHORT).show();
-                        } catch (Exception e) {
-                            Log.e(TAG, "Audio playback error: " + e.getMessage(), e);
-                            Toast.makeText(CampusMapActivity.this, "Playing voice drop...", Toast.LENGTH_SHORT).show();
-                            stopWaveformAnimation();
-                            releaseDropPlayer();
+                            return;
                         }
+                        playBtn.setEnabled(false);
+                        playBtn.setText("LOADING…");
+                        firestoreHelper.getVoiceMemoAudio(getApplicationContext(), audioFilePath)
+                                .addOnCompleteListener(task -> {
+                                    if (!sheet.isShowing() || isDestroyed()) return;
+                                    if (!getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                                        playBtn.setEnabled(true);
+                                        playBtn.setText("PLAY");
+                                        return;
+                                    }
+                                    if (!task.isSuccessful()) {
+                                        playBtn.setEnabled(true);
+                                        playBtn.setText("PLAY");
+                                        Toast.makeText(this, "Could not load this recording. Please try again when connected.", Toast.LENGTH_LONG).show();
+                                        return;
+                                    }
+                                    try {
+                                        releaseDropPlayer();
+                                        MediaPlayer loadingPlayer = new MediaPlayer();
+                                        dropPlayer = loadingPlayer;
+                                        loadingPlayer.setDataSource(task.getResult().getAbsolutePath());
+                                        loadingPlayer.setOnPreparedListener(mp -> {
+                                            if (!sheet.isShowing() || dropPlayer != mp) return;
+                                            mp.start();
+                                            playBtn.setEnabled(true);
+                                            playBtn.setText("PAUSE");
+                                            startWaveformAnimation(playbackWaveform);
+                                        });
+                                        loadingPlayer.setOnCompletionListener(mp -> {
+                                            playBtn.setText("PLAY");
+                                            releaseDropPlayer();
+                                        });
+                                        loadingPlayer.setOnErrorListener((mp, what, extra) -> {
+                                            playBtn.setEnabled(true);
+                                            playBtn.setText("PLAY");
+                                            releaseDropPlayer();
+                                            Toast.makeText(this, "Could not play this recording. Please try again.", Toast.LENGTH_LONG).show();
+                                            return true;
+                                        });
+                                        loadingPlayer.prepareAsync();
+                                    } catch (Exception e) {
+                                        Log.e(TAG, "Audio playback error", e);
+                                        releaseDropPlayer();
+                                        playBtn.setEnabled(true);
+                                        playBtn.setText("PLAY");
+                                        Toast.makeText(this, "Could not play this recording. Please try again.", Toast.LENGTH_LONG).show();
+                                    }
+                                });
                     }
                 });
             }
@@ -1427,7 +1417,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                     stopWaveformAnimation();
                     releaseDropPlayer();
                     sheet.dismiss();
-                    showCommentsSheet(title, title, description);
+                    showCommentsSheet(pin.id, title, description);
                 });
             }
         }
@@ -1440,6 +1430,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                 releaseDropPlayer();
                 sheet.dismiss();
                 Intent intent = new Intent(CampusMapActivity.this, ReportUserActivity.class);
+                intent.putExtra("reported_post_id", pin.id);
                 intent.putExtra("reported_user_name", title);
                 intent.putExtra("reported_drop_title", description);
                 startActivity(intent);
@@ -1459,17 +1450,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
                     releaseDropPlayer();
                     sheet.dismiss();
 
-                    // Remove marker from MapLibre map
-                    if (mapLibreMap != null) {
-                        for (Marker marker : mapLibreMap.getMarkers()) {
-                            if (title.equals(marker.getTitle())) {
-                                mapLibreMap.removeMarker(marker);
-                                break;
-                            }
-                        }
-                    }
-
-                    pinAudioPaths.remove(title);
+                    removeVoicePin(pin.id);
 
                     String msg = (isDevSimMode && !finalIsMyDrop) 
                             ? "🛠️ Dev Mode: Voice drop deleted from campus map." 
@@ -1502,7 +1483,6 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         stopWaveformAnimation();
         if (dropPlayer != null) {
             try {
-                if (dropPlayer.isPlaying()) dropPlayer.stop();
                 dropPlayer.release();
             } catch (Exception ignored) {}
             dropPlayer = null;
@@ -1526,6 +1506,7 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
     protected void onResume() {
         super.onResume();
         if (mapView != null) mapView.onResume();
+        if (mapLibreMap != null && mapLibreMap.getStyle() != null) loadVoiceDropsFromFirestoreRealtime();
         ThemeUtils.applyTheme(this);
         loadUserAvatarHeader();
 
@@ -1604,5 +1585,30 @@ public final class CampusMapActivity extends AppCompatActivity implements OnMapR
         releaseDropPlayer();
         stopGpsUpdates();
         super.onDestroy();
+    }
+
+    private VoicePin findVoicePin(Marker marker) {
+        for (VoicePin pin : voicePins.values()) {
+            if (pin.marker.equals(marker)) return pin;
+        }
+        return null;
+    }
+
+    private void removeVoicePin(String postId) {
+        VoicePin pin = voicePins.remove(postId);
+        if (pin != null && mapLibreMap != null) mapLibreMap.removeMarker(pin.marker);
+    }
+
+    private void renderPublishingState(VoicePublishViewModel.State state) {
+        if (recorderSheet == null || !recorderSheet.isShowing()) return;
+        if (state.success) {
+            recorderSheet.completePublishing();
+            Toast.makeText(this, "Voice drop published!", Toast.LENGTH_LONG).show();
+            NotificationHelper.sendLiveNotification(this, "🎧 New UCF Voice Drop Nearby!",
+                    "A new voice drop was pinned on campus!", "notify_nearby");
+            voicePublisher.clearResult();
+        } else if (state.busy || state.error != null) {
+            recorderSheet.showPublishingState(state.busy, state.error);
+        }
     }
 }
